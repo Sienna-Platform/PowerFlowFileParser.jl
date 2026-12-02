@@ -722,3 +722,31 @@ end
     @test !isempty(lines)
     @test all(v -> !haskey(v["ext"], "psse_name"), lines)
 end
+
+@testset "v34 and v35 generators keep IREG and RMPCT" begin
+    # Generator record columns of IREG and RMPCT. v35 inserts NREG after IREG, which
+    # moves RMPCT one column to the right.
+    for (fixture, rmpct_col) in
+        (("synthetic_v34_full.raw", 16), ("v35_off_area_load.raw", 17))
+        lines = split(read_fixture(joinpath(@__DIR__, "fixtures", fixture)), '\n')
+        gen_start = findfirst(l -> occursin("BEGIN GENERATOR DATA", l), lines)
+        gen_end = findfirst(l -> occursin("END OF GENERATOR DATA", l), lines)
+        ix = only(
+            i for i in (gen_start + 1):(gen_end - 1) if
+            !startswith(lines[i], "@!") && strip(split(lines[i], ',')[1]) == "2"
+        )
+        fields = split(lines[ix], ',')
+        fields[8] = "     3"
+        fields[rmpct_col] = "  60.0"
+        lines[ix] = join(fields, ',')
+        mktempdir() do dir
+            path = joinpath(dir, fixture)
+            write(path, join(lines, '\n'))
+            gen = only(
+                g for g in values(PowerModelsData(path).data["gen"]) if g["gen_bus"] == 2
+            )
+            @test gen["ext"]["IREG"] == 3
+            @test gen["ext"]["RMPCT"] == 60.0
+        end
+    end
+end
