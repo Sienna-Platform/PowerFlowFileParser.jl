@@ -675,6 +675,61 @@ end
         @test any(e -> e["section"] == "gen", elements_of(pm, "b1"))
     end
 
+    @testset "substation data: a switching device between two buses opens with either bus" begin
+        # One substation holds bus 2 (nodes 1, 2) and bus 3 (nodes 3, 4). Breakers 1-2 and
+        # 3-4 are inside a bus; breaker 2-4 joins the buses through nodes that are not
+        # their representative nodes, which also hold the load of bus 2 and the unit of bus 3.
+        file = joinpath(@__DIR__, "fixtures", "synthetic_v35_node_breaker_two_buses.raw")
+        pm = quiet(() -> PFFP.PowerModelsData(file).data)
+        raw_bus(b) = get(pm["bus"][b]["ext"], "nb_bus", b)
+        coupler = only(
+            k for (k, d) in pm["breaker"] if raw_bus(d["f_bus"]) != raw_bus(d["t_bus"])
+        )
+        branch_from(bus) =
+            only(k for (k, b) in pm["branch"] if b["source_id"][2] == bus)
+        unit_at(bus) = only(k for (k, g) in pm["gen"] if g["source_id"][2] == "$bus")
+        add_con!(pm, con_file(block("b2", "OPEN BUS 2"), block("b3", "OPEN BUS 3")))
+        @test isempty(pm["contingency_skipped"])
+        @test sort(targets(pm, "b2")) == sort([
+            ("branch", branch_from(2)),
+            ("breaker", coupler),
+            ("load", only(keys(pm["load"]))),
+        ])
+        @test sort(targets(pm, "b3")) == sort([
+            ("branch", branch_from(3)),
+            ("breaker", coupler),
+            ("gen", unit_at(3)),
+        ])
+    end
+
+    @testset "substation data: shunts, DC lines and FACTS devices on any node of the bus" begin
+        # Each device of bus 2 sits on its own node, joined to the representative node by
+        # a breaker inside the bus.
+        file =
+            joinpath(@__DIR__, "fixtures", "synthetic_v35_node_breaker_terminal_types.raw")
+        pm = quiet(() -> PFFP.PowerModelsData(file).data)
+        add_con!(pm, con_file(block("b2", "OPEN BUS 2")))
+        @test isempty(pm["contingency_skipped"])
+        branch_2_1 = only(k for (k, b) in pm["branch"] if b["source_id"][2] == 2)
+        expected = [("branch", branch_2_1)]
+        for section in ("shunt", "switched_shunt", "dcline", "vscline", "facts")
+            @test !isempty(pm[section])
+            append!(expected, (section, k) for k in keys(pm[section]))
+        end
+        @test sort(targets(pm, "b2")) == sort(expected)
+    end
+
+    @testset "substation data: a three-winding transformer on any node of the bus skips the block" begin
+        # Both transformers at bus 2 end on nodes that are not its representative node.
+        file = joinpath(@__DIR__, "fixtures", "synthetic_v35_node_breaker_twin_3w.raw")
+        pm = quiet(() -> PFFP.PowerModelsData(file).data)
+        add_con!(pm, con_file(block("b2", "OPEN BUS 2")))
+        @test isempty(pm["contingency"])
+        s = only(pm["contingency_skipped"])
+        @test s["label"] == "b2"
+        @test occursin("bus 2 has a three-winding transformer attached", s["reason"])
+    end
+
     @testset "a block that opens a bus and its branch has no duplicate element" begin
         pm = fresh_pm()
         add_con!(
