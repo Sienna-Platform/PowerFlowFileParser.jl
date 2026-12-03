@@ -539,6 +539,13 @@ function _psse2pm_generator!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb
             elseif pm_data["source_version"] ∉ PSSE_LEGACY_RATING_VERSIONS
                 error("Unsupported PSS(R)E source version: $(pm_data["source_version"])")
             end
+            sub_data["regulated_bus_number"] = _nb_regulated_bus(
+                nb,
+                sub_data["ext"]["IREG"],
+                get(sub_data["ext"], "NREG", 0),
+                bus_number,
+                sub_data["gen_bus"],
+            )
 
             # Default Cost functions
             sub_data["model"] = 2
@@ -989,7 +996,18 @@ function _psse2pm_shunt!(
             sub_data["control_mode"] = switched_shunt["MODSW"]
             # pti.jl names the regulated-bus column "SWREM" for every source version,
             # including v35 where the PSS/E spec itself calls it SWREG.
-            sub_data["regulated_bus_number"] = switched_shunt["SWREM"]
+            nreg = if pm_data["source_version"] ∈ PSSE_TWELVE_RATING_VERSIONS
+                switched_shunt["NREG"]
+            else
+                0
+            end
+            sub_data["regulated_bus_number"] = _nb_regulated_bus(
+                nb,
+                switched_shunt["SWREM"],
+                nreg,
+                bus_number,
+                sub_data["shunt_bus"],
+            )
 
             sub_data["ext"] = Dict{String, Any}(
                 "ADJM" => switched_shunt["ADJM"],
@@ -2297,6 +2315,21 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             sub_data["pf"] = flow_setpoint / baseMVA
             sub_data["if"] = 1000.0 * (flow_setpoint / base_voltage)
 
+            sub_data["regulated_bus_number_from"] = _nb_regulated_bus(
+                nb,
+                from_bus["REMOT"],
+                get(from_bus, "NREG", 0),
+                from_bus["IBUS"],
+                sub_data["f_bus"],
+            )
+            sub_data["regulated_bus_number_to"] = _nb_regulated_bus(
+                nb,
+                to_bus["REMOT"],
+                get(to_bus, "NREG", 0),
+                to_bus["IBUS"],
+                sub_data["t_bus"],
+            )
+
             sub_data["ext"] = Dict{String, Any}(
                 "REMOT_FROM" => from_bus["REMOT"],
                 "REMOT_TO" => to_bus["REMOT"],
@@ -2383,13 +2416,25 @@ function _psse2pm_facts!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             sub_data["ext"] = Dict{String, Any}()
 
             if pm_data["source_version"] ∈ PSSE_TWELVE_RATING_VERSIONS
-                sub_data["regulated_bus_number"] = facts["FCREG"]
+                sub_data["regulated_bus_number"] = _nb_regulated_bus(
+                    nb,
+                    facts["FCREG"],
+                    facts["NREG"],
+                    facts["I"],
+                    sub_data["bus"],
+                )
                 sub_data["ext"]["NREG"] = facts["NREG"]
                 sub_data["ext"]["MNAME"] = facts["MNAME"]
                 sub_data["ext"]["RMPCT"] = facts["RMPCT"]
             elseif pm_data["source_version"] ∈ PSSE_LEGACY_RATING_VERSIONS
                 # REMOT is absent from the v30 FACTS record layout (_FACTS_dtypes_v30)
-                sub_data["regulated_bus_number"] = get(facts, "REMOT", 0)
+                sub_data["regulated_bus_number"] = _nb_regulated_bus(
+                    nb,
+                    get(facts, "REMOT", 0),
+                    0,
+                    facts["I"],
+                    sub_data["bus"],
+                )
                 sub_data["ext"] = Dict{String, Any}(
                     "J" => facts["J"],
                     "RMPCT" => facts["RMPCT"],

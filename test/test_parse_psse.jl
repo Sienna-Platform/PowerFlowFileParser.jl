@@ -736,17 +736,22 @@ end
             !startswith(lines[i], "@!") && strip(split(lines[i], ',')[1]) == "2"
         )
         fields = split(lines[ix], ',')
+        fields[7] = "1.04000"
         fields[8] = "     3"
         fields[rmpct_col] = "  60.0"
         lines[ix] = join(fields, ',')
         mktempdir() do dir
             path = joinpath(dir, fixture)
             write(path, join(lines, '\n'))
-            gen = only(
-                g for g in values(PowerModelsData(path).data["gen"]) if g["gen_bus"] == 2
-            )
+            pm_data = PowerModelsData(path).data
+            gen = only(g for g in values(pm_data["gen"]) if g["gen_bus"] == 2)
             @test gen["ext"]["IREG"] == 3
             @test gen["ext"]["RMPCT"] == 60.0
+            @test gen["regulated_bus_number"] == 3
+            # The regulated bus takes the generator's VS; its own bus takes none.
+            setpoints = PFP._bus_voltage_setpoints(pm_data)
+            @test setpoints[3] == 1.04
+            @test !haskey(setpoints, 2)
         end
     end
 end

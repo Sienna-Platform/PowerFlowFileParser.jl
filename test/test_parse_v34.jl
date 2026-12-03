@@ -142,7 +142,8 @@ end
     @test vsc["ext"]["NREG_TO"] == 0
 
     facts = only(values(pm["facts"]))
-    @test facts["regulated_bus_number"] == 3
+    # FCREG = 3 is the FACTS device's own bus, which resolves to 0.
+    @test facts["regulated_bus_number"] == 0
     @test facts["ext"]["NREG"] == 0
     @test facts["ext"]["MNAME"] == "            "
     @test !occursin("\"", facts["name"])
@@ -152,7 +153,8 @@ end
     @test shunts[3]["number_engaged"] == zeros(Int, length(shunts[3]["y_increment"]))
     @test shunts[3]["ext"]["NREG"] == 0
     @test shunts[2]["ext"]["NREG"] == 7
-    @test shunts[2]["regulated_bus_number"] == 2
+    # SWREG = 2 is the shunt's own bus, which resolves to 0.
+    @test shunts[2]["regulated_bus_number"] == 0
 
     ic = only(values(pm["impedance_correction"]))
     @test ic["table_number"] == 1
