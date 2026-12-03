@@ -565,7 +565,9 @@ one `Dict` for one resolved target. It holds `"action"`, `"section"`, `"key"`, `
 
 `OPEN BUS` and `DISCONNECT BUS` become N-k outages. Each gets one element for each in-service
 branch, transformer, switching device, unit, load, fixed shunt, switched shunt, DC line, VSC
-line and FACTS device on the bus, with `"via_bus"` set. A DC line or VSC line has the action
+line and FACTS device on the bus, with `"via_bus"` set. With substation data, "on the bus"
+means at any node of the bus, and a switching device that joins two nodes of the bus is left
+out: it connects the bus to nothing else. A DC line or VSC line has the action
 `"open_dc_line"`. A FACTS device has the action `"remove_facts"`, and it attaches to its bus
 and to its nonzero terminal bus. PSS/E keeps injectors in service but dead. The function keeps
 an element that repeats in a block once. The function skips the block in two cases. The bus

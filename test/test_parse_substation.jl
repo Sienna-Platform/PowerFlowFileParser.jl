@@ -1383,7 +1383,8 @@ end
     switched = only(values(pm_data["switched_shunt"]))
     dc = only(values(pm_data["dcline"]))
     vsc = only(values(pm_data["vscline"]))
-    facts_named(name) = only(f for f in values(pm_data["facts"]) if strip(f["name"]) == name)
+    facts_named(name) =
+        only(f for f in values(pm_data["facts"]) if strip(f["name"]) == name)
     facts = facts_named("FACTS1")
     facts2 = facts_named("FACTS2")
     @test fixed["shunt_bus"] == node_bus(2)

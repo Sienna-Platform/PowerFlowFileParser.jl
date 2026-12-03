@@ -658,6 +658,23 @@ end
               [("branch", "2"), ("branch", "22"), ("switch", "1")]
     end
 
+    @testset "substation data: every node of the bus, no switching device inside it" begin
+        # Bus 2 has four nodes: breaker 1-2 closed, disconnect 2-3 open, breaker 3-4 closed.
+        # Branch 2-1 ends on node 1, which keeps bus number 2; branch 2-3 ends on node 4.
+        file = joinpath(@__DIR__, "fixtures", "synthetic_v35_node_breaker.raw")
+        pm = quiet(() -> PFFP.PowerModelsData(file).data)
+        branch_to(bus) =
+            only(k for (k, b) in pm["branch"] if b["source_id"][3] == bus)
+        add_con!(pm, con_file(block("b2", "OPEN BUS 2"), block("b1", "OPEN BUS 1")))
+        @test isempty(pm["contingency_skipped"])
+        @test sort(targets(pm, "b2")) ==
+              sort([("branch", branch_to(1)), ("branch", branch_to(3))])
+        @test !any(e -> e["section"] in ("breaker", "switch", "generic_connector"),
+            elements_of(pm, "b2"))
+        @test ("branch", branch_to(1)) in targets(pm, "b1")
+        @test any(e -> e["section"] == "gen", elements_of(pm, "b1"))
+    end
+
     @testset "a block that opens a bus and its branch has no duplicate element" begin
         pm = fresh_pm()
         add_con!(
