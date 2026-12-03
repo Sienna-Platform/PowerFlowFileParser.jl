@@ -1421,8 +1421,10 @@ end
 
 @testset "_nb_regulated_bus resolves a regulated bus and its node to a node-bus" begin
     nb = PFP._new_node_breaker()
-    push!(nb.nb_bus_numbers, 2)
+    push!(nb.nb_bus_numbers, 2, 4)
+    push!(nb.split_bus_numbers, 2)
     nb.bus_node[(2, 1)] = 2
+    nb.bus_node[(4, 1)] = 4
     nb.bus_node[(2, 2)] = 5
     resolve(args...) = @test_logs PFP._nb_regulated_bus(nb, args...)
 
@@ -1434,6 +1436,9 @@ end
     @test resolve(99999, 0, 3, 3) == 99999
     @test resolve(2, 2, 3, 3) == 5
     @test resolve(2, 1, 3, 3) == 2
+    # Bus 4 has a single substation node, so it is one electrical node like bus 3.
+    @test resolve(4, 0, 3, 3) == 4
+    @test resolve(0, 0, 4, 4) == 0
 
     # A device on node 2 (bus 5) of split bus 2.
     @test resolve(0, 0, 2, 5) == 0
@@ -1514,6 +1519,20 @@ end
     vsc_line = only(PFP.get_components(sys, "TwoTerminalVSCLine"))
     @test PFP.get_value(vsc_line, :remote_regulated_bus_from) == bus_id(node_bus(5))
     @test PFP.get_value(vsc_line, :remote_regulated_bus_to) == bus_id(node_bus(1))
+end
+
+@testset "a device regulating a single-node bus regulates that bus without a warning" begin
+    # Bus 2 has one substation node, so it stays one bus and NREG = 0 names it fully.
+    file = joinpath(
+        @__DIR__, "fixtures", "synthetic_v35_node_breaker_single_node_regulation.raw",
+    )
+    logs, pm_data = Test.collect_test_logs(; min_level = Logging.Warn) do
+        PowerModelsData(file).data
+    end
+    @test !any(l -> occursin("NREG", string(l.message)), logs)
+    @test sort(collect(keys(pm_data["bus"]))) == [1, 2, 3]
+    @test only(values(pm_data["gen"]))["regulated_bus_number"] == 2
+    @test PFP._bus_voltage_setpoints(pm_data) == Dict(2 => 1.02)
 end
 
 @testset "TERMINAL ids match devices case-insensitively" begin

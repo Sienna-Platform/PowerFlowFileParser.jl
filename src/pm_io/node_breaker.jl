@@ -18,10 +18,12 @@ const _NB_SWITCH = NamedTuple{
 # The node-breaker tables `_prepare_node_breaker!` produces. Routing reads
 # `terminal_node` (a PSS(R)E TERMINAL key -> the node-bus it selects), records each key
 # it resolves in `matched_terminals`, lists in `unplaced_terminals` each record whose
-# node no bus was built for, and reads `nb_bus_numbers` (the source bus numbers that were split, a fast path that skips the
-# lookup for untouched buses); `_create_node_breaker_switch_entries!` reads `switches`.
-# `bus_node` maps (PSS(R)E bus I, NI) -> the node-bus, for the regulated-bus lookups of
-# `_nb_regulated_bus`. `node_number` maps (substation index, NI) -> assigned bus number
+# node no bus was built for, and reads `nb_bus_numbers` (the source bus numbers that have
+# substation nodes, a fast path that skips the lookup for untouched buses);
+# `_create_node_breaker_switch_entries!` reads `switches`. `split_bus_numbers` holds the
+# source bus numbers with more than one node, the only buses a node number can tell apart.
+# `bus_node` maps (PSS(R)E bus I, NI) -> the node-bus. Both serve the regulated-bus lookups
+# of `_nb_regulated_bus`. `node_number` maps (substation index, NI) -> assigned bus number
 # and has no production consumer: it exists for tests and debugging.
 _new_node_breaker() = (;
     node_number = Dict{Tuple{Int, Int}, Int}(),
@@ -30,6 +32,7 @@ _new_node_breaker() = (;
     matched_terminals = Set{Tuple{Int, String, Int, Int, String}}(),
     unplaced_terminals = Tuple{Int, String, Int, Int, String}[],
     nb_bus_numbers = Set{Int}(),
+    split_bus_numbers = Set{Int}(),
     switches = _NB_SWITCH[],
 )
 
@@ -101,6 +104,9 @@ function _prepare_node_breaker!(pm_data::Dict)
             nodes = by_bus[I]
             haskey(busrec, I) || continue
             push!(nb.nb_bus_numbers, I)
+            if length(nodes) > 1
+                push!(nb.split_bus_numbers, I)
+            end
             src = busrec[I]
             # An in-service node is preferred as the representative so bus number I
             # keeps its declared type and status. When every node on the bus is out of
@@ -247,8 +253,8 @@ The bus a voltage-regulating device regulates, given the PSS(R)E regulated bus n
 the node-bus the device was attached to. Returns `0` when the device regulates its own
 node-bus, the convention every consumer of `regulated_bus_number` reads as "own bus".
 
-`nreg` only matters on a bus split into node-buses; on any other bus the whole bus is one
-electrical node. On a split bus with `nreg = 0`, the device's own bus means its own
+`nreg` only matters on a bus split into more than one node-bus; on any other bus, including
+one with a single substation node, the whole bus is one electrical node. On a split bus with `nreg = 0`, the device's own bus means its own
 node-bus, and a remote bus means the node-bus that keeps the bus number.
 """
 function _nb_regulated_bus(nb, regulated::Int, nreg::Int, own_busno::Int, own_target::Int)
@@ -257,7 +263,7 @@ function _nb_regulated_bus(nb, regulated::Int, nreg::Int, own_busno::Int, own_ta
     else
         regulated
     end
-    resolved = if !(bus in nb.nb_bus_numbers)
+    resolved = if !(bus in nb.split_bus_numbers)
         bus
     elseif iszero(nreg)
         if bus == own_busno
