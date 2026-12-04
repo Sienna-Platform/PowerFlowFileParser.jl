@@ -237,9 +237,15 @@ the bus, at the bus or from a remote terminal. The schema removed the device-lev
 (generator `VS`, FACTS `VSET`, VSC AC voltage setpoint), so each lands here.
 
 - A generator regulates when it is in service, its own bus is PV or slack, and its machine
-  control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3. It regulates `IREG`, or its own bus for `IREG = 0`, to `vg`.
-- A FACTS device in normal mode regulates `FCREG`, or its sending end bus, to `voltage_setpoint`.
-- A VSC converter under AC voltage control regulates `REMOT`, or its terminal bus, to its setpoint.
+  control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3. It regulates
+  `regulated_bus_number`, or its own bus for `0`, to `vg`.
+- A FACTS device in normal mode regulates `regulated_bus_number`, or its sending end bus, to
+  `voltage_setpoint`.
+- A VSC converter under AC voltage control regulates `regulated_bus_number_from`/`_to`, or
+  its terminal bus, to its setpoint.
+
+The parser resolves each regulated bus number, PSS/E `NREG` included, to the node-bus the
+device regulates (see `_nb_regulated_bus`).
 
 A regulated bus number that is not a bus of the case falls back to the device's own bus, as
 the component builders do.
@@ -254,8 +260,9 @@ function _bus_voltage_setpoints(data::Dict)
            !_regulates_voltage(d)
             continue
         end
-        ireg = Int(get(get(d, "ext", Dict{String, Any}()), "IREG", 0))
-        target = _setpoint_bus(bus_types, ireg, gen_bus)
+        target = _setpoint_bus(
+            bus_types, Int(get(d, "regulated_bus_number", 0)), gen_bus,
+        )
         _add_voltage_setpoint!(setpoints, target, d["vg"], "generator at bus $gen_bus")
     end
     for (_, d) in _sorted_pm_entries(get(data, "facts", Dict{String, Any}()))
@@ -281,7 +288,7 @@ function _bus_voltage_setpoints(data::Dict)
                 continue
             end
             target = _setpoint_bus(
-                bus_types, _psse_remote_bus(d, "REMOT_$(uppercase(side))"),
+                bus_types, Int(get(d, "regulated_bus_number_$side", 0)),
                 Int(d[terminal]),
             )
             _add_voltage_setpoint!(

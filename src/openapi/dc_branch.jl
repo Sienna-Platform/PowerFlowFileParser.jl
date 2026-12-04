@@ -294,7 +294,7 @@ function make_vscline!(
     _set_nullable!(
         component,
         :remote_regulated_bus_from,
-        _remote_regulated_bus(reg, _psse_remote_bus(d, "REMOT_FROM"), from_id),
+        _remote_regulated_bus(reg, Int(get(d, "regulated_bus_number_from", 0)), from_id),
     )
     set_value!(component, :reactive_power_to, get(d, "qt", 0.0) * sys_mbase, "MVAr")
     if d["dc_voltage_control_to"]
@@ -335,7 +335,7 @@ function make_vscline!(
     _set_nullable!(
         component,
         :remote_regulated_bus_to,
-        _remote_regulated_bus(reg, _psse_remote_bus(d, "REMOT_TO"), to_id),
+        _remote_regulated_bus(reg, Int(get(d, "regulated_bus_number_to", 0)), to_id),
     )
     set_value!(component, :rated_dc_voltage, d["rated_dc_voltage"], "kV")
     set_value!(component, :base_power, sys_mbase, "MVA")
@@ -361,12 +361,6 @@ function _set_nullable!(s::Staged, prop::Symbol, value)
         set_value!(s, prop, value)
     end
     return
-end
-
-"""PSS/E `REMOT`: the number of the bus a VSC converter regulates, `0` for its own bus.
-`_remote_regulated_bus` turns it into the schema's nullable bus id."""
-function _psse_remote_bus(d::Dict, key::AbstractString)
-    return Int(get(get(d, "ext", Dict()), key, 0))
 end
 
 """

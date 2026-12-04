@@ -226,7 +226,7 @@ end
     # A generator regulating a remote bus holds that bus, and names it by id.
     for entry in values(pm.data["gen"])
         if entry["gen_bus"] == 110
-            entry["ext"]["IREG"] = 104
+            entry["regulated_bus_number"] = 104
             entry["vg"] = 1.02
         end
     end
@@ -240,7 +240,7 @@ end
     pm = fourteen_bus_pm_data()
     for entry in values(pm.data["gen"])
         if entry["gen_bus"] == 110
-            entry["ext"]["IREG"] = 99999
+            entry["regulated_bus_number"] = 99999
             entry["vg"] = 1.03
         end
     end
@@ -253,7 +253,7 @@ end
             "index" => 1, "available" => true, "f_bus" => 104, "t_bus" => 105,
             "ac_voltage_control_from" => true, "ac_setpoint_from" => 1.01,
             "ac_voltage_control_to" => false, "ac_setpoint_to" => 1.0,
-            "ext" => Dict{String, Any}("REMOT_FROM" => 99998),
+            "regulated_bus_number_from" => 99998,
         ),
     )
     setpoints = PFP._bus_voltage_setpoints(pm.data)

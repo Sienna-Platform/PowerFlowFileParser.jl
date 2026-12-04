@@ -18,16 +18,21 @@ const _NB_SWITCH = NamedTuple{
 # The node-breaker tables `_prepare_node_breaker!` produces. Routing reads
 # `terminal_node` (a PSS(R)E TERMINAL key -> the node-bus it selects), records each key
 # it resolves in `matched_terminals`, lists in `unplaced_terminals` each record whose
-# node no bus was built for, and reads `nb_bus_numbers` (the source bus numbers that were split, a fast path that skips the
-# lookup for untouched buses); `_create_node_breaker_switch_entries!` reads `switches`.
-# `node_number` maps (substation index, NI) -> assigned bus number and has no
-# production consumer: it exists for tests and debugging.
+# node no bus was built for, and reads `nb_bus_numbers` (the source bus numbers that have
+# substation nodes, a fast path that skips the lookup for untouched buses);
+# `_create_node_breaker_switch_entries!` reads `switches`. `split_bus_numbers` holds the
+# source bus numbers with more than one node, the only buses a node number can tell apart.
+# `bus_node` maps (PSS(R)E bus I, NI) -> the node-bus. Both serve the regulated-bus lookups
+# of `_nb_regulated_bus`. `node_number` maps (substation index, NI) -> assigned bus number
+# and has no production consumer: it exists for tests and debugging.
 _new_node_breaker() = (;
     node_number = Dict{Tuple{Int, Int}, Int}(),
+    bus_node = Dict{Tuple{Int, Int}, Int}(),
     terminal_node = Dict{Tuple{Int, String, Int, Int, String}, Int}(),
     matched_terminals = Set{Tuple{Int, String, Int, Int, String}}(),
     unplaced_terminals = Tuple{Int, String, Int, Int, String}[],
     nb_bus_numbers = Set{Int}(),
+    split_bus_numbers = Set{Int}(),
     switches = _NB_SWITCH[],
 )
 
@@ -99,6 +104,9 @@ function _prepare_node_breaker!(pm_data::Dict)
             nodes = by_bus[I]
             haskey(busrec, I) || continue
             push!(nb.nb_bus_numbers, I)
+            if length(nodes) > 1
+                push!(nb.split_bus_numbers, I)
+            end
             src = busrec[I]
             # An in-service node is preferred as the representative so bus number I
             # keeps its declared type and status. When every node on the bus is out of
@@ -156,6 +164,7 @@ function _prepare_node_breaker!(pm_data::Dict)
                 haskey(n, "va") && (rec["va"] = n["va"])
                 ni_to_no[n["number"]] = num
                 nb.node_number[(idx, n["number"])] = num
+                nb.bus_node[(I, n["number"])] = num
                 rec_ext = get!(() -> Dict{String, Any}(), rec, "ext")
                 rec_ext["nb_substation"] = idx
                 rec_ext["nb_bus"] = I
@@ -235,6 +244,44 @@ function _nb_target(nb, busno::Int, typs::Tuple, other, id)
         return ni
     end
     return busno
+end
+
+"""
+The bus a voltage-regulating device regulates, given the PSS(R)E regulated bus number
+(`IREG`, `SWREG`, `FCREG` or `REMOT`; `0` for the device's own bus), its node `nreg`
+(`NREG`; `0` when unspecified), the PSS(R)E bus number the device record declares, and
+the node-bus the device was attached to. Returns `0` when the device regulates its own
+node-bus, the convention every consumer of `regulated_bus_number` reads as "own bus".
+
+`nreg` only matters on a bus split into more than one node-bus; on any other bus, including
+one with a single substation node, the whole bus is one electrical node. On a split bus with `nreg = 0`, the device's own bus means its own
+node-bus, and a remote bus means the node-bus that keeps the bus number.
+"""
+function _nb_regulated_bus(nb, regulated::Int, nreg::Int, own_busno::Int, own_target::Int)
+    bus = if iszero(regulated)
+        own_busno
+    else
+        regulated
+    end
+    resolved = if !(bus in nb.split_bus_numbers)
+        bus
+    elseif iszero(nreg)
+        if bus == own_busno
+            own_target
+        else
+            @warn "A device at bus $own_busno regulates split bus $bus without naming a node (NREG = 0). It is taken to regulate bus $bus, the node-bus that keeps the bus number."
+            bus
+        end
+    elseif haskey(nb.bus_node, (bus, nreg))
+        nb.bus_node[(bus, nreg)]
+    else
+        @warn "A device at bus $own_busno regulates node $nreg of bus $bus, but bus $bus has no node $nreg. It is taken to regulate bus $bus, the node-bus that keeps the bus number."
+        bus
+    end
+    if resolved == own_target
+        return 0
+    end
+    return resolved
 end
 
 # A type-"3" terminal is keyed on its winding's two sibling buses, in sorted order.

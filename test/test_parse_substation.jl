@@ -1383,7 +1383,8 @@ end
     switched = only(values(pm_data["switched_shunt"]))
     dc = only(values(pm_data["dcline"]))
     vsc = only(values(pm_data["vscline"]))
-    facts_named(name) = only(f for f in values(pm_data["facts"]) if strip(f["name"]) == name)
+    facts_named(name) =
+        only(f for f in values(pm_data["facts"]) if strip(f["name"]) == name)
     facts = facts_named("FACTS1")
     facts2 = facts_named("FACTS2")
     @test fixed["shunt_bus"] == node_bus(2)
@@ -1416,6 +1417,122 @@ end
     end
 
     @test PFP.build_openapi_system(PowerModelsData(file)) isa PFP.OpenAPISystem
+end
+
+@testset "_nb_regulated_bus resolves a regulated bus and its node to a node-bus" begin
+    nb = PFP._new_node_breaker()
+    push!(nb.nb_bus_numbers, 2, 4)
+    push!(nb.split_bus_numbers, 2)
+    nb.bus_node[(2, 1)] = 2
+    nb.bus_node[(4, 1)] = 4
+    nb.bus_node[(2, 2)] = 5
+    resolve(args...) = @test_logs PFP._nb_regulated_bus(nb, args...)
+
+    # A device at unsplit bus 3: own bus by 0 or by number, NREG ignored on unsplit buses,
+    # and a bus number outside the case passed on for the consumers to reject.
+    @test resolve(0, 0, 3, 3) == 0
+    @test resolve(3, 0, 3, 3) == 0
+    @test resolve(4, 7, 3, 3) == 4
+    @test resolve(99999, 0, 3, 3) == 99999
+    @test resolve(2, 2, 3, 3) == 5
+    @test resolve(2, 1, 3, 3) == 2
+    # Bus 4 has a single substation node, so it is one electrical node like bus 3.
+    @test resolve(4, 0, 3, 3) == 4
+    @test resolve(0, 0, 4, 4) == 0
+
+    # A device on node 2 (bus 5) of split bus 2.
+    @test resolve(0, 0, 2, 5) == 0
+    @test resolve(2, 0, 2, 5) == 0
+    @test resolve(2, 2, 2, 5) == 0
+    @test resolve(0, 1, 2, 5) == 2
+    @test resolve(2, 1, 2, 5) == 2
+
+    @test (@test_logs (:warn, r"without naming a node") PFP._nb_regulated_bus(
+        nb, 2, 0, 3, 3,
+    )) == 2
+    @test (@test_logs (:warn, r"has no node 9") PFP._nb_regulated_bus(
+        nb, 2, 9, 3, 3,
+    )) == 2
+end
+
+@testset "each voltage-regulating device regulates the node its NREG names" begin
+    # Bus 2 is split into five nodes; node 1 keeps bus number 2, nodes 2-5 become buses
+    # 5-8. Every device but the generator on node 3 regulates a node of bus 2 from
+    # another bus.
+    file = joinpath(
+        @__DIR__, "fixtures", "synthetic_v35_node_breaker_remote_regulation.raw",
+    )
+    pm_data = PowerModelsData(file).data
+    node_bus(ni) = only([
+        b for b in values(pm_data["bus"])
+        if get(get(b, "ext", Dict{String, Any}()), "nb_node", nothing) == ni
+    ])["bus_i"]
+    @test node_bus(1) == 2
+    @test allunique(node_bus.(1:5))
+
+    gen_at(bus) = only(g for g in values(pm_data["gen"]) if g["source_id"][2] == bus)
+    remote_gen = gen_at("1")
+    own_gen = gen_at("2")
+    switched = only(values(pm_data["switched_shunt"]))
+    facts = only(values(pm_data["facts"]))
+    vsc = only(values(pm_data["vscline"]))
+
+    # IREG = 2, NREG = 4.
+    @test remote_gen["regulated_bus_number"] == node_bus(4)
+    # A generator on node 3 with IREG = 2 and NREG = 0 regulates its own node, not the
+    # node that keeps bus number 2.
+    @test own_gen["gen_bus"] == node_bus(3)
+    @test own_gen["regulated_bus_number"] == 0
+    @test switched["regulated_bus_number"] == node_bus(3)
+    @test facts["regulated_bus_number"] == node_bus(2)
+    @test vsc["regulated_bus_number_from"] == node_bus(5)
+    @test vsc["regulated_bus_number_to"] == node_bus(1)
+
+    # Each setpoint lands on the regulated node and none on the remote regulators' own
+    # buses.
+    @test PFP._bus_voltage_setpoints(pm_data) == Dict(
+        node_bus(4) => 1.02,
+        node_bus(3) => 1.03,
+        node_bus(2) => 1.01,
+        node_bus(5) => 1.05,
+        node_bus(1) => 1.025,
+    )
+
+    sys = PFP.build_openapi_system(PowerModelsData(file))
+    bus_id(number) = PFP.get_value(
+        only(
+            b for b in PFP.get_components(sys, "ACBus") if
+            PFP.get_value(b, :number) == number
+        ),
+        :id,
+    )
+    remote_by_bus = Dict(
+        PFP.get_value(g, :bus) => PFP.get_value(g, :remote_regulated_bus) for
+        g in PFP.get_components(sys, "ThermalStandard")
+    )
+    @test remote_by_bus[bus_id(1)] == bus_id(node_bus(4))
+    @test remote_by_bus[bus_id(node_bus(3))] === nothing
+    @test PFP.get_value(only(PFP.get_components(sys, "SwitchedAdmittance")),
+        :remote_regulated_bus) == bus_id(node_bus(3))
+    @test PFP.get_value(only(PFP.get_components(sys, "FACTSControlDevice")),
+        :remote_regulated_bus) == bus_id(node_bus(2))
+    vsc_line = only(PFP.get_components(sys, "TwoTerminalVSCLine"))
+    @test PFP.get_value(vsc_line, :remote_regulated_bus_from) == bus_id(node_bus(5))
+    @test PFP.get_value(vsc_line, :remote_regulated_bus_to) == bus_id(node_bus(1))
+end
+
+@testset "a device regulating a single-node bus regulates that bus without a warning" begin
+    # Bus 2 has one substation node, so it stays one bus and NREG = 0 names it fully.
+    file = joinpath(
+        @__DIR__, "fixtures", "synthetic_v35_node_breaker_single_node_regulation.raw",
+    )
+    logs, pm_data = Test.collect_test_logs(; min_level = Logging.Warn) do
+        PowerModelsData(file).data
+    end
+    @test !any(l -> occursin("NREG", string(l.message)), logs)
+    @test sort(collect(keys(pm_data["bus"]))) == [1, 2, 3]
+    @test only(values(pm_data["gen"]))["regulated_bus_number"] == 2
+    @test PFP._bus_voltage_setpoints(pm_data) == Dict(2 => 1.02)
 end
 
 @testset "TERMINAL ids match devices case-insensitively" begin

@@ -159,15 +159,14 @@ function _is_likely_motor_load(d::Dict, gen_name::AbstractString)
 end
 
 """
-`remote_regulated_bus` from PSS/E `IREG`: the id of the regulated bus, or null for the
-generator's own bus (`IREG = 0`, or `IREG` equal to the connection bus).
+`remote_regulated_bus` from the generator's `regulated_bus_number`: the id of the regulated
+bus, or null for the generator's own bus (`0`, or the connection bus itself).
 """
 function _set_remote_regulated_bus!(component, reg::IdRegistry, pm_gen::Dict, bus_id::Int)
-    ireg = Int(get(get(pm_gen, "ext", Dict{String, Any}()), "IREG", 0))
     _set_nullable!(
         component,
         :remote_regulated_bus,
-        _remote_regulated_bus(reg, ireg, bus_id),
+        _remote_regulated_bus(reg, Int(get(pm_gen, "regulated_bus_number", 0)), bus_id),
     )
     return
 end
