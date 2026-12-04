@@ -70,13 +70,24 @@ function _facts_buses(pm::Dict, e::Dict)
     return buses
 end
 
+const _SWITCHING_SECTIONS = ("switch", "breaker", "generic_connector")
+
+# The RAW buses a branch-like element connects. A substation switching device joins two
+# node-buses, so its `source_id` holds node-bus numbers; mapped to their RAW buses, a device
+# inside one bus connects that bus to nothing else, and a bus outage leaves it out.
+function _attached_buses(pm::Dict, section::String, sid::Vector)
+    from, to = _sid_bus(sid[2]), _sid_bus(sid[3])
+    section in _SWITCHING_SECTIONS || return [from, to]
+    from, to = _raw_bus(pm, from), _raw_bus(pm, to)
+    return from == to ? Int[] : [from, to]
+end
+
 function _index_attached!(index::_PsseIndex, pm::Dict)
     empty = Dict{String, Any}()
     for section in _ATTACHED_BRANCH_SECTIONS
         for (key, e) in get(pm, section, empty)
             if _in_service(e, section)
-                sid = e["source_id"]
-                for bus in (_sid_bus(sid[2]), _sid_bus(sid[3]))
+                for bus in _attached_buses(pm, section, e["source_id"])
                     _index_add!(index.attached, bus, (section, key))
                 end
             end
