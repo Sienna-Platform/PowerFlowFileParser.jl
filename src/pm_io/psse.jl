@@ -2165,7 +2165,7 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 sub_data["ext"] = Dict{String, Any}(
                     "psse_name" => dcline["I"],
                 )
-            elseif pm_data["source_version"] ∈ ("32", "33")
+            elseif pm_data["source_version"] ∈ ("31", "32", "33")
                 sub_data["ext"] = Dict{String, Any}(
                     "psse_name" => dcline["NAME"],
                 )
