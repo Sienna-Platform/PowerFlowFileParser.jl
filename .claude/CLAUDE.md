@@ -19,7 +19,7 @@ add a PSY dependency; PSY consumes the OpenAPI document instead.
 1. **Parse** — `parse_file(file)` or `PowerModelsData(file)`. `parse_file` accepts `.m`, `.raw`,
    and `.json`. The format parser builds the PowerModels dictionary, then applies data corrections
    and validation.
-   - PSS/E RAW versions: `SUPPORTED_PTI_VERSIONS = (29, 30, 32, 33, 34, 35)` (`src/pm_io/pti.jl`).
+   - PSS/E RAW versions: `SUPPORTED_PTI_VERSIONS = (29, 30, 31, 32, 33, 34, 35)` (`src/pm_io/pti.jl`).
      v29 uses the v30 tables; each layout family has one `(sections, dtypes, defaults)` registry.
 2. **Contingency and monitoring data (optional)** — pass `con_files`, `mon_file`, `sub_file`, or
    `monitor_all_branches` to `parse_file`/`PowerModelsData`, or call `add_contingencies!`,

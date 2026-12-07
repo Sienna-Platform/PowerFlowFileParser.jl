@@ -2248,7 +2248,7 @@ function _parse_substation_section!(
 end
 
 """PSS(R)E RAW revisions the parser accepts. 29 shares the v30 tables, 32 the v33 tables."""
-const SUPPORTED_PTI_VERSIONS = (29, 30, 32, 33, 34, 35)
+const SUPPORTED_PTI_VERSIONS = (29, 30, 31, 32, 33, 34, 35)
 
 """Section order, field tables, and defaults of each RAW layout family, keyed by revision."""
 const _PTI_VERSION_TABLES = Dict{
@@ -2259,6 +2259,12 @@ const _PTI_VERSION_TABLES = Dict{
         sections = _pti_sections_v30,
         dtypes = _pti_dtypes_v30,
         defaults = _pti_defaults_v30,
+    ),
+    # v31 is the v33 layout without the branch MET field.
+    31 => (
+        sections = _pti_sections,
+        dtypes = merge(_pti_dtypes, Dict("BRANCH" => _branch_dtypes_v30)),
+        defaults = _pti_defaults,
     ),
     33 => (sections = _pti_sections, dtypes = _pti_dtypes, defaults = _pti_defaults),
     34 => (
