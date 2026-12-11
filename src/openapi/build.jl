@@ -177,18 +177,30 @@ Parse a case once, write the solved operating point it carries as an outputs art
 [`build_openapi_system`](@ref) does with the same arguments.
 
 The artifact holds one `power_flow` model with one time step: the voltage magnitude and
-angle of every bus and, for a Matpower file whose branch rows have the solved columns
-14–17, the active and reactive flows at both ends of each AC branch. Its system bundle is
-the returned document. The artifact does not change the returned system.
+angle of every bus as the file states them and, for a Matpower file whose branch rows have
+the solved columns 14–17, the active and reactive flows at both ends of each AC branch.
+At a Matpower PV or REF bus the recorded magnitude is the file's `VM`, while the returned
+document carries the generator setpoint `VG`. Its system bundle is the returned document.
+The artifact does not change the returned system.
 
-`dir` is created when it does not exist. An artifact already in `dir` throws an
-`ArgumentError`, and an entry that does not cover every component of its type throws one
-before anything is written.
+`dir` is created when it does not exist. Each of these throws an `ArgumentError` before
+anything is written: `pm_data` that is not in per unit (parsed with
+`pm_data_corrections = false`), an artifact already in `dir`, and an entry that does not
+cover every component of its type.
 
 PowerFlows reads the artifact into the `PowerFlowData` of a system built from the returned
 document, on the case's MVA base, with `load_outputs!(data, dir, sys; injections = false)`.
 """
 function write_power_flow_case(dir::AbstractString, pm_data::PowerModelsData; kwargs...)
+    if get(pm_data.data, "per_unit", false) != true
+        throw(
+            ArgumentError(
+                "pm_data is not in per unit, so its voltages and flows cannot be written " *
+                "as per-unit and radian outputs; parse the case with " *
+                "`pm_data_corrections = true`",
+            ),
+        )
+    end
     (sys, rec) = _build_power_flow_case(pm_data; kwargs...)
     _write_artifact(dir, sys, rec)
     return sys

@@ -195,3 +195,22 @@ end
     @test_throws ArgumentError PFP.write_power_flow_case(dir, SOLVED_MATPOWER)
     @test read(joinpath(dir, "outputs.json"), String) == before
 end
+
+@testset "Recording: a PV or REF bus records the file's VM, not its generator setpoint" begin
+    # case2.m: bus 1 is the REF bus with VM 1.0; its generator's VG is 1.04.
+    pm = PFP.PowerModelsData(joinpath(MATPOWER_DIR, "case2.m"))
+    (sys, rec) = PFP._build_power_flow_case(pm)
+    bus1 = only(
+        b for b in PFP.get_components(sys, "ACBus") if PFP.get_value(b, :number) == 1
+    )
+    magnitudes = _by_id(_dataset(rec, "PowerFlowVoltageMagnitude", "ACBus"))
+    @test magnitudes[PFP.get_value(bus1, :id)] == 1.0
+    @test PFP.get_value(bus1, :magnitude) == 1.04
+end
+
+@testset "Artifact: data that is not in per unit throws before writing" begin
+    pm = PFP.PowerModelsData(SOLVED_MATPOWER; pm_data_corrections = false)
+    dir = mktempdir()
+    @test_throws r"not in per unit" PFP.write_power_flow_case(dir, pm)
+    @test !isfile(joinpath(dir, "outputs.json"))
+end

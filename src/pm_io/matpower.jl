@@ -247,6 +247,9 @@ function _parse_matpower_string(data_string::String)
                             )
                         end
                     else
+                        # The file's own VM is the case's solved magnitude, which
+                        # write_power_flow_case records.
+                        bus_data["case_vm"] = bus_data["vm"]
                         bus_data["vm"] = gen_data["vg"]
                         corrected_pv_bus_vm[gen_data["gen_bus"]] = gen_data["vg"]
                     end
