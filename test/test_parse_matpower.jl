@@ -107,3 +107,49 @@ end
     @test data["storage"]["1"]["ps"] ≈ 20.0
     @test data["storage"]["1"]["qs"] ≈ -5.0
 end
+
+"""Whether `line` runs between pm buses 1 and 2, in either direction."""
+function _line_connects_1_2(sys, line)
+    arc_id = PFP.get_value(line, :arc)
+    arc = only(a for a in PFP.get_components(sys, "Arc") if PFP.get_value(a, :id) == arc_id)
+    bus_number = Dict(
+        PFP.get_value(b, :id) => PFP.get_value(b, :number) for
+        b in PFP.get_components(sys, "ACBus")
+    )
+    ends = Set([
+        bus_number[PFP.get_value(arc, :from_id)],
+        bus_number[PFP.get_value(arc, :to_id)],
+    ])
+    return ends == Set([1, 2])
+end
+
+@testset "Reversing a parallel branch swaps its flows" begin
+    path = joinpath(@__DIR__, "fixtures", "matpower_solved_antiparallel.m")
+    data = PFP.PowerModelsData(path).data
+    # File rows 1 and 2 (MW/MVAr): (f_bus, t_bus, Pf, Qf, Pt, Qt)
+    rows = Dict(1 => (1, 2, 25.0, 6.0, -24.6, -5.2), 2 => (2, 1, -15.4, -3.4, 15.5, 3.9))
+    pair = [b for b in values(data["branch"]) if b["source_id"][2] in keys(rows)]
+    @test length(unique((b["f_bus"], b["t_bus"]) for b in pair)) == 1
+    @test count(b -> (b["f_bus"], b["t_bus"]) != rows[b["source_id"][2]][1:2], pair) == 1
+    for b in pair
+        (f, t, pf, qf, pt, qt) = rows[b["source_id"][2]]
+        if (b["f_bus"], b["t_bus"]) == (f, t)
+            expected = [pf, qf, pt, qt]
+        else
+            expected = [pt, qt, pf, qf]
+        end
+        @test [b["pf"], b["qf"], b["pt"], b["qt"]] ≈ expected ./ 50.0
+    end
+    # The document's Line flows are the values at each Line's own from end.
+    sys = PFP.build_openapi_system(PFP.PowerModelsData(path))
+    from_bus = only(unique(b["f_bus"] for b in pair))
+    line_flows = Set(
+        round(PFP.get_value(l, :active_power_flow); digits = 6) for
+        l in PFP.get_components(sys, "Line") if _line_connects_1_2(sys, l)
+    )
+    if from_bus == 1
+        @test line_flows == Set([25.0, 15.5])
+    else
+        @test line_flows == Set([-24.6, -15.4])
+    end
+end
