@@ -100,7 +100,7 @@ end
     data["distributed_generation"]["1"]["bus"] = 999
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     @test_throws IS.DataFormatError PFP.read_loads!(sys, data)
 end
 
@@ -111,7 +111,7 @@ end
     data["load"][first_key]["interruptible"] = 1
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     PFP.read_loads!(sys, data)
     @test length(PFP.get_components(sys, "InterruptibleStandardLoad")) == 1
     @test length(PFP.get_components(sys, "StandardLoad")) == 12
@@ -153,7 +153,7 @@ end
     end
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     PFP.read_loads!(sys, data)
     loads = vcat(
         PFP.get_components(sys, "StandardLoad"),
