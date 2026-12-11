@@ -165,3 +165,58 @@ function build_openapi_system(
 )
     return build_openapi_system(pm_data; dyr = dyr, kwargs...)
 end
+
+"""
+    write_power_flow_case(dir, pm_data; kwargs...)
+    write_power_flow_case(dir, raw_file; kwargs...)
+    write_power_flow_case(dir, raw_file, dyr_file; kwargs...)
+    write_power_flow_case(dir, pm_data, dyr; kwargs...)
+
+Parse a case once, write the solved operating point it carries as an outputs artifact in
+`dir`, and return the input document as an `OpenAPISystem`, as
+[`build_openapi_system`](@ref) does with the same arguments.
+
+The artifact holds one `power_flow` model with one time step: the voltage magnitude and
+angle of every bus and, for a Matpower file whose branch rows have the solved columns
+14–17, the active and reactive flows at both ends of each AC branch. Its system bundle is
+the returned document. The artifact does not change the returned system.
+
+`dir` is created when it does not exist. An artifact already in `dir` throws an
+`ArgumentError`, and an entry that does not cover every component of its type throws one
+before anything is written.
+
+PowerFlows reads the artifact into the `PowerFlowData` of a system built from the returned
+document, on the case's MVA base, with `load_outputs!(data, dir, sys; injections = false)`.
+"""
+function write_power_flow_case(dir::AbstractString, pm_data::PowerModelsData; kwargs...)
+    (sys, rec) = _build_power_flow_case(pm_data; kwargs...)
+    _write_artifact(dir, sys, rec)
+    return sys
+end
+
+function write_power_flow_case(dir::AbstractString, raw_file::AbstractString; kwargs...)
+    return write_power_flow_case(dir, PowerModelsData(raw_file); kwargs...)
+end
+
+function write_power_flow_case(
+    dir::AbstractString,
+    raw_file::AbstractString,
+    dyr_file::AbstractString;
+    kwargs...,
+)
+    return write_power_flow_case(
+        dir,
+        PowerModelsData(raw_file);
+        dyr = parse_dyr(dyr_file),
+        kwargs...,
+    )
+end
+
+function write_power_flow_case(
+    dir::AbstractString,
+    pm_data::PowerModelsData,
+    dyr::DynamicRecords;
+    kwargs...,
+)
+    return write_power_flow_case(dir, pm_data; dyr = dyr, kwargs...)
+end

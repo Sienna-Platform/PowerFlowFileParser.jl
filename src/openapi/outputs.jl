@@ -107,3 +107,152 @@ function _record_branch_flows!(
     end
     return
 end
+
+const OUTPUTS_MODEL_NAME = "model"
+# The outputs schema requires a container from the optimization store kinds, and PowerFlows
+# stores these entries as aux_variables.
+const OUTPUTS_CONTAINER = "aux_variables"
+const SYSTEM_DOCUMENT_FILE = "system.json"
+
+"""
+Write the input document of `sys` as the system bundle of an outputs artifact, in the file
+name PowerSystems reads a bundle from.
+"""
+function IS.write_system_bundle(sys::OpenAPISystem, dir::AbstractString)
+    to_json(sys, joinpath(dir, SYSTEM_DOCUMENT_FILE))
+    return
+end
+
+"""
+Throw an `ArgumentError` unless every recorded entry has exactly one value for each
+component of its type in the document, and all entries of one component type list their
+components in the same order: one component axis serves them all.
+"""
+function _check_coverage(sys::OpenAPISystem, rec::RecordedOutputs)
+    order_by_type = Dict{String, Vector{Int}}()
+    for ((entry, type), dataset) in sort!(collect(get_datasets(rec)); by = first)
+        names = Dict{Int, String}(
+            get_value(c, :id) => get_value(c, :name) for c in get_components(sys, type)
+        )
+        seen = Set{Int}()
+        for id in dataset.ids
+            if !haskey(names, id)
+                throw(
+                    ArgumentError(
+                        "$entry on $type has a value for id $id, which is no $type " *
+                        "in the document",
+                    ),
+                )
+            end
+            if id in seen
+                throw(
+                    ArgumentError(
+                        "$entry on $type has more than one value for $type " *
+                        "\"$(names[id])\" (id $id)",
+                    ),
+                )
+            end
+            push!(seen, id)
+        end
+        for id in sort!(collect(keys(names)))
+            if !(id in seen)
+                throw(
+                    ArgumentError(
+                        "$entry on $type has no value for $type \"$(names[id])\" (id $id)",
+                    ),
+                )
+            end
+        end
+        if get!(order_by_type, type, dataset.ids) != dataset.ids
+            throw(
+                ArgumentError(
+                    "$entry on $type lists its components in a different order than " *
+                    "the other entries on $type",
+                ),
+            )
+        end
+    end
+    return
+end
+
+"""
+Write the operating point recorded in `rec` as an outputs artifact in `dir`, with the
+input document of `sys` as its system bundle. One `power_flow` model holds one time step
+of each recorded entry. Throws an `ArgumentError`, before writing anything, when an entry
+does not cover every component of its type, or when `dir` already holds an artifact.
+"""
+function _write_artifact(dir::AbstractString, sys::OpenAPISystem, rec::RecordedOutputs)
+    _check_coverage(sys, rec)
+    datasets = get_datasets(rec)
+    keys_by_type = sort!(collect(keys(datasets)); by = key -> (key[2], key[1]))
+
+    time_axis = IS.LabelAxis("time_step", ["1"])
+    axes = IS.OutputAxis[time_axis]
+    component_axes = Dict{String, IS.ComponentAxis}()
+    axis_data = Dict{Tuple{String, String}, IS.AxisData}()
+    for type in sort!(unique!([type for (_, type) in keys_by_type]))
+        entry = minimum(e for (e, t) in keys_by_type if t == type)
+        dataset = datasets[(entry, type)]
+        axis = IS.ComponentAxis([IS.ComponentAxisColumn(type, true)], length(dataset.ids))
+        component_axes[type] = axis
+        push!(axes, axis)
+        axis_data[(OUTPUTS_MODEL_NAME, IS.axis_name(axis))] = IS.AxisData(
+            reshape(Int64.(dataset.ids), 1, :),
+            reshape(dataset.names, 1, :),
+        )
+    end
+
+    descriptors = IS.OutputDataset[]
+    values = Dict{NTuple{4, String}, Matrix{Float64}}()
+    for (entry, type) in keys_by_type
+        kind = RECORDED_DATASETS[entry]
+        push!(
+            descriptors,
+            IS.dataset_descriptor(
+                OUTPUTS_CONTAINER, entry, type, "",
+                IS.OutputAxis[time_axis, component_axes[type]];
+                quantity_kind = kind.quantity_kind,
+                unit_system = kind.unit_system,
+                natural_units = kind.natural_units,
+            ),
+        )
+        values[(OUTPUTS_MODEL_NAME, entry, type, "")] =
+            reshape(datasets[(entry, type)].values, :, 1)
+    end
+
+    uuid = string(UUIDs.uuid4())
+    model = IS.OutputsModel(;
+        name = OUTPUTS_MODEL_NAME,
+        model_type = "power_flow",
+        source_data_uuid = uuid,
+        supports_realized_values_post_calculation = false,
+        settings = Dict{String, Any}(
+            "base_power" => get_base_power(sys),
+            "network_resolution" => "nodal",
+            "time_step_count" => 1,
+            "source_type" => get_source_type(rec),
+        ),
+        axes = axes,
+        datasets = descriptors,
+    )
+    producer = IS.ProducerInfo(
+        "PowerFlowFileParser",
+        string(pkgversion(@__MODULE__)),
+        "julia $(VERSION)",
+    )
+    doc = IS.OutputsDocument(
+        "power_flow",
+        producer,
+        Dict(uuid => IS.system_bundle_dirname(uuid)),
+        [model],
+    )
+    IS.write_outputs(
+        dir,
+        doc;
+        axis_data = axis_data,
+        values = values,
+        tables = Dict{Tuple{String, String}, NamedTuple}(),
+        systems = Dict(uuid => sys),
+    )
+    return
+end

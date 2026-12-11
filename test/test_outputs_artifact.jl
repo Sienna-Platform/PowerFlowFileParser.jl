@@ -108,3 +108,90 @@ end
         1.0,
     )
 end
+
+_reader(dir) =
+    IS.open_outputs_reader(dir; check = PowerOutputSchemas.check_power_convention)
+_read(reader, entry, type) = IS.read_dataset(Float64, reader, "model", entry, type)[1]
+_axis(reader, type) = IS.read_axis_data(reader, "model", type)
+
+@testset "Artifact: solved Matpower case" begin
+    dir = joinpath(mktempdir(), "nested", "case")
+    system = PFP.write_power_flow_case(dir, SOLVED_MATPOWER)
+    (_, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(SOLVED_MATPOWER))
+    reader = _reader(dir)
+    doc = IS.get_document(reader)
+    model = only(IS.get_models(doc))
+    @test IS.get_model_type(model) == "power_flow"
+    @test IS.get_settings(model) == Dict{String, Any}(
+        "base_power" => 50.0,
+        "network_resolution" => "nodal",
+        "time_step_count" => 1,
+        "source_type" => "matpower",
+    )
+    uuid = IS.get_source_data_uuid(model)
+    @test IS.get_systems(doc) == Dict(uuid => "system-$(uuid)")
+    bundle_json = joinpath(dir, "system-$(uuid)", "system.json")
+    expected_json = PFP.to_json(system, joinpath(mktempdir(), "s.json"))
+    @test read(bundle_json, String) == read(expected_json, String)
+    # ACBus has two entries; Line and TwoWindingTransformer have four each.
+    @test length(IS.list_datasets(reader, "model")) == 2 + 4 * 2
+    for ((entry, type), ds) in PFP.get_datasets(rec)
+        axis = _axis(reader, type)
+        @test vec(IS.get_ids(axis)) == ds.ids
+        @test vec(IS.get_labels(axis)) == ds.names
+        @test _read(reader, entry, type) == reshape(ds.values, :, 1)
+    end
+    @test Set(vec(IS.get_ids(_axis(reader, "Line")))) == _doc_ids(system, "Line")
+    @test Set(vec(IS.get_ids(_axis(reader, "TwoWindingTransformer")))) ==
+          _doc_ids(system, "TwoWindingTransformer")
+end
+
+@testset "Artifact: cases without branch flows have voltages only" begin
+    for (path, source_type) in (
+        (joinpath(PSSE_RAW_DIR, "case6_3w.raw"), "pti"),
+        (joinpath(MATPOWER_DIR, "case5.m"), "matpower"),
+    )
+        dir = mktempdir()
+        system = PFP.write_power_flow_case(dir, path)
+        reader = _reader(dir)
+        model = only(IS.get_models(IS.get_document(reader)))
+        @test IS.get_settings(model)["source_type"] == source_type
+        @test length(IS.list_datasets(reader, "model")) == 2
+        @test Set(vec(IS.get_ids(_axis(reader, "ACBus")))) == _doc_ids(system, "ACBus")
+        uuid = IS.get_source_data_uuid(model)
+        @test isfile(joinpath(dir, "system-$(uuid)", "system.json"))
+    end
+end
+
+@testset "Artifact: bus names from a formatter label the axis" begin
+    dir = mktempdir()
+    PFP.write_power_flow_case(
+        dir,
+        PFP.PowerModelsData(SOLVED_MATPOWER);
+        bus_name_formatter = d -> "B$(d["bus_i"])",
+    )
+    @test sort(vec(IS.get_labels(_axis(_reader(dir), "ACBus")))) == ["B1", "B2", "B3"]
+end
+
+@testset "Artifact: a partially recorded component type throws before writing" begin
+    (sys, full) = PFP._build_power_flow_case(PFP.PowerModelsData(SOLVED_MATPOWER))
+    partial = PFP.RecordedOutputs("matpower")
+    ds = PFP.get_datasets(full)[("PowerFlowVoltageAngle", "ACBus")]
+    for i in 2:length(ds.ids)
+        PFP.record_output!(
+            partial, "PowerFlowVoltageAngle", "ACBus", ds.ids[i], ds.names[i], ds.values[i],
+        )
+    end
+    dir = mktempdir()
+    message = "PowerFlowVoltageAngle on ACBus has no value for ACBus \"$(ds.names[1])\""
+    @test_throws Regex(message) PFP._write_artifact(dir, sys, partial)
+    @test !isfile(joinpath(dir, "outputs.json"))
+end
+
+@testset "Artifact: an existing artifact is not overwritten" begin
+    dir = mktempdir()
+    PFP.write_power_flow_case(dir, SOLVED_MATPOWER)
+    before = read(joinpath(dir, "outputs.json"), String)
+    @test_throws ArgumentError PFP.write_power_flow_case(dir, SOLVED_MATPOWER)
+    @test read(joinpath(dir, "outputs.json"), String) == before
+end
