@@ -13,11 +13,13 @@ export monitor_all_branches!
 export OpenAPISystem
 export to_json
 export build_openapi_system
+export write_power_flow_case
 
 #################################################################################
 # Imports
 
 import LinearAlgebra
+import UUIDs
 import DataStructures: SortedDict
 import Unicode: normalize
 import JSON
@@ -50,6 +52,7 @@ include("pm_io.jl")
 include("openapi/units.jl")
 include("openapi/identity.jl")
 include("openapi/container.jl")
+include("openapi/outputs.jl")
 include("openapi/serialize.jl")
 include("openapi/topology.jl")
 include("openapi/cost.jl")

@@ -265,8 +265,9 @@ end
 
     sys = PFP.OpenAPISystem(Float64(synthetic["baseMVA"]))
     PFP.read_loadzones!(sys, synthetic)
-    PFP.read_bus!(sys, synthetic)
-    Test.@test_logs (:warn, r"zero impedance") PFP.read_branches!(sys, synthetic)
+    rec = PFP.RecordedOutputs(synthetic["source_type"])
+    PFP.read_bus!(sys, rec, synthetic)
+    Test.@test_logs (:warn, r"zero impedance") PFP.read_branches!(sys, rec, synthetic)
 
     @test isempty(PFP.get_components(sys, "Line"))
     switch = only(PFP.get_components(sys, "DiscreteControlledACBranch"))
@@ -301,8 +302,9 @@ end
 
     sys = PFP.OpenAPISystem(Float64(synthetic["baseMVA"]))
     PFP.read_loadzones!(sys, synthetic)
-    PFP.read_bus!(sys, synthetic)
-    PFP.read_branches!(sys, synthetic)
+    rec = PFP.RecordedOutputs(synthetic["source_type"])
+    PFP.read_bus!(sys, rec, synthetic)
+    PFP.read_branches!(sys, rec, synthetic)
 
     @test isempty(PFP.get_components(sys, "DiscreteControlledACBranch"))
     circuit = only(PFP.get_components(sys, "TransformerCircuit"))
@@ -614,7 +616,8 @@ end
         "ext" => Dict{String, Any}("LEN" => 3.0),
     )
     Test.@test_logs (:warn, r"split into FixedAdmittance g1-to-charging\.$") PFP.make_generic_arc_impedance!(
-        sys, reg, "g1", d, PFP.get_bus_id(reg, 1), PFP.get_bus_id(reg, 2), false, false,
+        sys, PFP.RecordedOutputs("matpower"), reg, "g1", d, PFP.get_bus_id(reg, 1),
+        PFP.get_bus_id(reg, 2), false, false,
         100.0)
     branch = only(PFP.get_components(sys, "GenericArcImpedance"))
     @test PFP.get_value(branch, :operational_flow_limit) isa PFP.IC.Absent
@@ -641,7 +644,8 @@ end
         "g_fr" => 0.0, "b_fr" => 0.0, "g_to" => 0.0, "b_to" => 0.0,
     )
     Test.@test_logs (:warn, r"angle limits are dropped\.$") PFP.make_generic_arc_impedance!(
-        sys, reg, "g1", d, PFP.get_bus_id(reg, 1), PFP.get_bus_id(reg, 2), false, false,
+        sys, PFP.RecordedOutputs("matpower"), reg, "g1", d, PFP.get_bus_id(reg, 1),
+        PFP.get_bus_id(reg, 2), false, false,
         100.0)
     @test isempty(PFP.get_components(sys, "FixedAdmittance"))
     @test isempty(
@@ -656,7 +660,8 @@ end
     # the branch is out of service, so neither end's charging is energized.
     charged = merge(d, Dict("b_fr" => 0.001, "b_to" => 0.002, "rate_a" => 2))
     Test.@test_logs (:warn, r"negative resistance") PFP.make_generic_arc_impedance!(
-        sys, reg, "g2", charged, PFP.get_bus_id(reg, 1), PFP.get_bus_id(reg, 2), false,
+        sys, PFP.RecordedOutputs("matpower"), reg, "g2", charged, PFP.get_bus_id(reg, 1),
+        PFP.get_bus_id(reg, 2), false,
         true, 100.0)
     branch = only(
         c for c in PFP.get_components(sys, "GenericArcImpedance") if

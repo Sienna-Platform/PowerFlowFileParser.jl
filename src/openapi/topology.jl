@@ -308,7 +308,7 @@ Every bus resolves its `Area` (created lazily here, per the oracle) and its `Loa
 dict in bus-number order so id assignment — and therefore the emitted document — is
 deterministic regardless of `Dict` iteration order.
 """
-function read_bus!(sys::OpenAPISystem, data::Dict; kwargs...)
+function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs...)
     reg = get_registry(sys)
     bus_data = sort(collect(data["bus"]); by = first)
     unique_names = _unique_bus_names(bus_data)
@@ -326,7 +326,11 @@ function read_bus!(sys::OpenAPISystem, data::Dict; kwargs...)
         zone_id = get_id(reg, "LoadZone", _get_zone_name(d["zone"]))
 
         bus = stage(PC.ACBus)
-        set_value!(bus, :id, register_bus!(reg, number, name))
+        bus_id = register_bus!(reg, number, name)
+        set_value!(bus, :id, bus_id)
+        record_output!(
+            rec, "PowerFlowVoltageMagnitude", "ACBus", bus_id, name, d["vm"])
+        record_output!(rec, "PowerFlowVoltageAngle", "ACBus", bus_id, name, d["va"])
         record_source!(reg, "bus", bus_key)
         set_value!(bus, :number, number)
         set_value!(bus, :name, name)

@@ -87,17 +87,31 @@ function build_openapi_system(
     power_units::AbstractString = "NATURAL_UNITS",
     kwargs...,
 )
+    return first(_build_power_flow_case(pm_data; power_units = power_units, kwargs...))
+end
+
+"""
+Build the input document of `pm_data` and, in the same pass, record the solved operating
+point the case file carries: every bus voltage, and the branch flows when the file has
+them. See [`build_openapi_system`](@ref) for the keyword arguments.
+"""
+function _build_power_flow_case(
+    pm_data::PowerModelsData;
+    power_units::AbstractString = "NATURAL_UNITS",
+    kwargs...,
+)
     data = pm_data.data
     if isempty(data["bus"])
         throw(IS.DataFormatError("pm_data has no buses"))
     end
     sys = OpenAPISystem(Float64(data["baseMVA"]); power_units = power_units)
+    rec = RecordedOutputs(data["source_type"])
 
     read_loadzones!(sys, data; kwargs...)
-    read_bus!(sys, data; kwargs...)
+    read_bus!(sys, rec, data; kwargs...)
     read_loads!(sys, data; kwargs...)
     read_generation!(sys, data; kwargs...)
-    read_branches!(sys, data; kwargs...)
+    read_branches!(sys, rec, data; kwargs...)
     read_3w_transformers!(sys, data; kwargs...)
     read_switch_breaker!(sys, data; kwargs...)
     read_dc_branches!(sys, data; kwargs...)
@@ -107,7 +121,7 @@ function build_openapi_system(
     apply_device_base_conversion!(sys)
 
     _check_unconsumed_sections(data)
-    return sys
+    return sys, rec
 end
 
 """
@@ -150,4 +164,70 @@ function build_openapi_system(
     kwargs...,
 )
     return build_openapi_system(pm_data; dyr = dyr, kwargs...)
+end
+
+"""
+    write_power_flow_case(dir, pm_data; kwargs...)
+    write_power_flow_case(dir, raw_file; kwargs...)
+    write_power_flow_case(dir, raw_file, dyr_file; kwargs...)
+    write_power_flow_case(dir, pm_data, dyr; kwargs...)
+
+Parse a case once, write the solved operating point it carries as an outputs artifact in
+`dir`, and return the input document as an `OpenAPISystem`, as
+[`build_openapi_system`](@ref) does with the same arguments.
+
+The artifact holds one `power_flow` model with one time step: the voltage magnitude and
+angle of every bus as the file states them and, for a Matpower file whose branch rows have
+the solved columns 14–17, the active and reactive flows at both ends of each AC branch.
+Its system bundle is the returned document.
+The artifact does not change the returned system.
+
+`dir` is created when it does not exist. Each of these throws an `ArgumentError` before
+anything is written: `pm_data` that is not in per unit (parsed with
+`pm_data_corrections = false`), an artifact already in `dir`, and an entry that does not
+cover every component of its type.
+
+PowerFlows reads the artifact into the `PowerFlowData` of a system built from the returned
+document, on the case's MVA base, with `load_outputs!(data, dir, sys; injections = false)`.
+"""
+function write_power_flow_case(dir::AbstractString, pm_data::PowerModelsData; kwargs...)
+    if get(pm_data.data, "per_unit", false) != true
+        throw(
+            ArgumentError(
+                "pm_data is not in per unit, so its voltages and flows cannot be written " *
+                "as per-unit and radian outputs; parse the case with " *
+                "`pm_data_corrections = true`",
+            ),
+        )
+    end
+    (sys, rec) = _build_power_flow_case(pm_data; kwargs...)
+    _write_artifact(dir, sys, rec)
+    return sys
+end
+
+function write_power_flow_case(dir::AbstractString, raw_file::AbstractString; kwargs...)
+    return write_power_flow_case(dir, PowerModelsData(raw_file); kwargs...)
+end
+
+function write_power_flow_case(
+    dir::AbstractString,
+    raw_file::AbstractString,
+    dyr_file::AbstractString;
+    kwargs...,
+)
+    return write_power_flow_case(
+        dir,
+        PowerModelsData(raw_file);
+        dyr = parse_dyr(dyr_file),
+        kwargs...,
+    )
+end
+
+function write_power_flow_case(
+    dir::AbstractString,
+    pm_data::PowerModelsData,
+    dyr::DynamicRecords;
+    kwargs...,
+)
+    return write_power_flow_case(dir, pm_data; dyr = dyr, kwargs...)
 end
