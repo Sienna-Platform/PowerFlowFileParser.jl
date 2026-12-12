@@ -301,12 +301,6 @@ function _bus_voltage_setpoints(data::Dict)
 end
 
 """
-The bus voltage magnitude the case file states. At a PV or REF bus the Matpower parser
-replaces `vm` with the generator setpoint and keeps the file's value as `case_vm`.
-"""
-_case_vm(d::Dict) = get(d, "case_vm", d["vm"])
-
-"""
 Create an `ACBus` per pm dict bus row.
 
 Every bus resolves its `Area` (created lazily here, per the oracle) and its `LoadZone`
@@ -335,7 +329,7 @@ function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs.
         bus_id = register_bus!(reg, number, name)
         set_value!(bus, :id, bus_id)
         record_output!(
-            rec, "PowerFlowVoltageMagnitude", "ACBus", bus_id, name, _case_vm(d))
+            rec, "PowerFlowVoltageMagnitude", "ACBus", bus_id, name, d["vm"])
         record_output!(rec, "PowerFlowVoltageAngle", "ACBus", bus_id, name, d["va"])
         record_source!(reg, "bus", bus_key)
         set_value!(bus, :number, number)

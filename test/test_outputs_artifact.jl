@@ -1,4 +1,5 @@
 const SOLVED_MATPOWER = joinpath(@__DIR__, "fixtures", "matpower_solved_antiparallel.m")
+const PV_SETPOINTS_MATPOWER = joinpath(@__DIR__, "fixtures", "matpower_pv_setpoints.m")
 
 _dataset(rec, entry, type) = PFP.get_datasets(rec)[(entry, type)]
 _by_id(ds) = Dict(zip(ds.ids, ds.values))
@@ -196,16 +197,17 @@ end
     @test read(joinpath(dir, "outputs.json"), String) == before
 end
 
-@testset "Recording: a PV or REF bus records the file's VM, not its generator setpoint" begin
-    # case2.m: bus 1 is the REF bus with VM 1.0; its generator's VG is 1.04.
-    pm = PFP.PowerModelsData(joinpath(MATPOWER_DIR, "case2.m"))
-    (sys, rec) = PFP._build_power_flow_case(pm)
-    bus1 = only(
-        b for b in PFP.get_components(sys, "ACBus") if PFP.get_value(b, :number) == 1
-    )
+@testset "A Matpower PV or REF bus keeps the file's VM and holds VG as its setpoint" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(PV_SETPOINTS_MATPOWER))
+    buses = Dict(PFP.get_value(b, :number) => b for b in PFP.get_components(sys, "ACBus"))
+    @test PFP.get_value(buses[1], :magnitude) == 1.02
+    @test PFP.get_value(buses[1], :voltage_setpoint) == 1.05
+    # The only generator at bus 2 is out of service, so nothing regulates the bus.
+    @test PFP.get_value(buses[2], :magnitude) == 0.97
+    @test isnothing(PFP.get_value(buses[2], :voltage_setpoint))
     magnitudes = _by_id(_dataset(rec, "PowerFlowVoltageMagnitude", "ACBus"))
-    @test magnitudes[PFP.get_value(bus1, :id)] == 1.0
-    @test PFP.get_value(bus1, :magnitude) == 1.04
+    @test magnitudes[PFP.get_value(buses[1], :id)] == 1.02
+    @test magnitudes[PFP.get_value(buses[2], :id)] == 0.97
 end
 
 @testset "Artifact: data that is not in per unit throws before writing" begin

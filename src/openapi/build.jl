@@ -179,8 +179,7 @@ Parse a case once, write the solved operating point it carries as an outputs art
 The artifact holds one `power_flow` model with one time step: the voltage magnitude and
 angle of every bus as the file states them and, for a Matpower file whose branch rows have
 the solved columns 14–17, the active and reactive flows at both ends of each AC branch.
-At a Matpower PV or REF bus the recorded magnitude is the file's `VM`, while the returned
-document carries the generator setpoint `VG`. Its system bundle is the returned document.
+Its system bundle is the returned document.
 The artifact does not change the returned system.
 
 `dir` is created when it does not exist. Each of these throws an `ArgumentError` before
