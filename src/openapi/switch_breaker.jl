@@ -75,8 +75,6 @@ function make_switch_breaker!(
     set_value!(component, :id, register!(reg, "DiscreteControlledACBranch", name))
     set_value!(component, :name, name)
     set_value!(component, :available, Bool(state))
-    set_value!(component, :active_power_flow, d["active_power_flow"], "MW")
-    set_value!(component, :reactive_power_flow, d["reactive_power_flow"], "MVAr")
     set_value!(component, :arc, arc_id)
     set_value!(component, :base_power, sys_mbase, "MVA")
     set_value!(component, :r, d["r"], "pu")

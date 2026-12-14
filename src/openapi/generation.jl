@@ -247,10 +247,10 @@ function make_thermal_generator!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     _set_dynamic_injector!(component, reg, gen_name)
     set_value!(component, :operation_cost, make_thermal_cost(gen_name, pm_gen, sys_mbase))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
+    set_value!(component, :reactive_power_setpoint,
         _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
@@ -291,10 +291,10 @@ function _make_hydro_dispatch_body!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_hydro_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
+    set_value!(component, :reactive_power_setpoint,
         _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
@@ -360,10 +360,10 @@ function make_renewable_dispatch!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_renewable_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
+    set_value!(component, :reactive_power_setpoint,
         _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :reactive_power_limits,
@@ -394,10 +394,10 @@ function make_renewable_nondispatch!(
     set_value!(component, :available, Bool(pm_gen["gen_status"]))
     set_value!(component, :bus, bus_id)
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
+    set_value!(component, :reactive_power_setpoint,
         _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
     set_value!(component, :rating,
         _natural_value(Float64(pm_gen["pmax"]) * base_conversion, mbase), "MVA")
@@ -432,7 +432,7 @@ function make_synchronous_condenser!(
     set_value!(component, :bus, bus_id)
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     _set_dynamic_injector!(component, reg, gen_name)
-    set_value!(component, :reactive_power,
+    set_value!(component, :reactive_power_setpoint,
         _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :reactive_power_limits,
@@ -490,7 +490,7 @@ function make_storage!(
     set_value!(component, :storage_level_limits, IC.MinMax(; min = 0.0, max = 1.0))
     set_value!(component, :initial_storage_capacity_level, d["energy"] / energy_rating, "1")
     set_value!(component, :rating, _natural_value(d["thermal_rating"], sys_mbase), "MVA")
-    set_value!(component, :active_power, _natural_value(-d["ps"], sys_mbase), "MW")
+    set_value!(component, :active_power_setpoint, _natural_value(-d["ps"], sys_mbase), "MW")
     set_value!(
         component,
         :input_active_power_limits,
@@ -508,7 +508,7 @@ function make_storage!(
         :efficiency,
         IC.InOut(; in = d["charge_efficiency"], out = d["discharge_efficiency"]),
     )
-    set_value!(component, :reactive_power, _natural_value(-d["qs"], sys_mbase),
+    set_value!(component, :reactive_power_setpoint, _natural_value(-d["qs"], sys_mbase),
         "MVAr")
     set_value!(
         component,

@@ -71,7 +71,6 @@ function make_lcc_line!(
     set_value!(component, :name, name)
     set_value!(component, :available, Bool(d["available"]))
     set_value!(component, :arc, arc_id)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
     set_value!(component, :r, d["r"], "ohm")
     # `control_mode` (PSS/E MDC) selects which schedule the raw SETVL is: a power in MW
     # under POWER, a current in amperes under CURRENT, and nothing under BLOCKED, where the
@@ -107,7 +106,6 @@ function make_lcc_line!(
     set_value!(component, :rectifier_tap_setting, d["rectifier_tap_setting"], "1")
     set_value!(component, :rectifier_tap_limits, d["rectifier_tap_limits"], "1")
     set_value!(component, :rectifier_tap_step, d["rectifier_tap_step"], "1")
-    set_value!(component, :rectifier_delay_angle, d["rectifier_delay_angle"], "rad")
     set_value!(component, :rectifier_capacitor_reactance,
         d["rectifier_capacitor_reactance"],
         "ohm")
@@ -115,7 +113,6 @@ function make_lcc_line!(
     set_value!(component, :inverter_tap_setting, d["inverter_tap_setting"], "1")
     set_value!(component, :inverter_tap_limits, d["inverter_tap_limits"], "1")
     set_value!(component, :inverter_tap_step, d["inverter_tap_step"], "1")
-    set_value!(component, :inverter_extinction_angle, d["inverter_extinction_angle"], "rad")
     set_value!(component, :inverter_capacitor_reactance,
         d["inverter_capacitor_reactance"],
         "ohm")
@@ -164,7 +161,7 @@ function make_generic_hvdc_line!(
     set_value!(component, :id, register!(reg, "TwoTerminalGenericHVDCLine", name))
     set_value!(component, :name, name)
     set_value!(component, :available, d["br_status"] == 1)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
+    set_value!(component, :active_power_setpoint, get(d, "pf", 0.0) * sys_mbase, "MW")
     set_value!(component, :arc, arc_id)
     set_value!(component, :rating, _generic_hvdc_rating(d) * sys_mbase, "MVA")
     set_value!(component, :operational_flow_limit,
@@ -251,11 +248,14 @@ function make_vscline!(
     set_value!(component, :name, name)
     set_value!(component, :available, Bool(d["available"]))
     set_value!(component, :arc, arc_id)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
     set_value!(component, :rating, d["rating"] * sys_mbase, "MVA")
     set_value!(component, :g, _vsc_conductance_siemens(d), "S")
-    set_value!(component, :dc_current, get(d, "if", 0.0), "A")
-    set_value!(component, :reactive_power_from, get(d, "qf", 0.0) * sys_mbase, "MVAr")
+    set_value!(
+        component,
+        :reactive_power_setpoint_from,
+        get(d, "qf", 0.0) * sys_mbase,
+        "MVAr",
+    )
     if d["dc_voltage_control_from"]
         set_value!(component, :dc_control_from, "DC_VOLTAGE")
         set_value!(
@@ -296,7 +296,12 @@ function make_vscline!(
         :remote_regulated_bus_from,
         _remote_regulated_bus(reg, Int(get(d, "regulated_bus_number_from", 0)), from_id),
     )
-    set_value!(component, :reactive_power_to, get(d, "qt", 0.0) * sys_mbase, "MVAr")
+    set_value!(
+        component,
+        :reactive_power_setpoint_to,
+        get(d, "qt", 0.0) * sys_mbase,
+        "MVAr",
+    )
     if d["dc_voltage_control_to"]
         set_value!(component, :dc_control_to, "DC_VOLTAGE")
         set_value!(
@@ -465,7 +470,7 @@ function read_area_interchanges!(sys::OpenAPISystem, data::Dict; kwargs...)
         set_value!(component, :id, register!(reg, "AreaInterchange", name))
         set_value!(component, :name, name)
         set_value!(component, :available, true)
-        set_value!(component, :active_power_flow, d["power_transfer"], "MW")
+        set_value!(component, :scheduled_transfer, d["power_transfer"], "MW")
         set_value!(component, :from_area, get_id(reg, "Area", area_from_name))
         set_value!(component, :to_area, get_id(reg, "Area", area_to_name))
         set_value!(component, :flow_limits,

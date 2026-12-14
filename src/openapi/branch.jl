@@ -279,8 +279,7 @@ Build and register one `TransformerCircuit`, shared by the 2W maker (one circuit
 3W maker (three circuits). `rating`/`rating_b`/`rating_c`/`base_voltage_primary`/
 `base_voltage_secondary` are passed as already-natural values (or `nothing`, matching the
 schema's optional fields) — the caller resolves whichever base applies before calling in,
-since 2W and 3W circuits use different bases (see the file header). `active_power_flow`/
-`reactive_power_flow` are likewise pre-converted natural MW/MVAr.
+since 2W and 3W circuits use different bases (see the file header).
 """
 function _make_transformer_circuit!(
     sys::OpenAPISystem,
@@ -301,8 +300,6 @@ function _make_transformer_circuit!(
     base_power::Real,
     base_voltage_primary,
     base_voltage_secondary,
-    active_power_flow::Real,
-    reactive_power_flow::Real,
 )
     arc_id = add_arc!(sys, from_id, to_id)
     circuit = stage(PO.TransformerCircuit)
@@ -321,8 +318,6 @@ function _make_transformer_circuit!(
     set_value!(circuit, :rating, rating, "MVA")
     set_optional_value!(circuit, :rating_b, rating_b, "MVA")
     set_optional_value!(circuit, :rating_c, rating_c, "MVA")
-    set_value!(circuit, :active_power_flow, active_power_flow, "MW")
-    set_value!(circuit, :reactive_power_flow, reactive_power_flow, "MVAr")
     set_optional_value!(circuit, :base_voltage_primary, base_voltage_primary, "kV")
     set_optional_value!(circuit, :base_voltage_secondary, base_voltage_secondary, "kV")
     add_component!(sys, circuit)
@@ -331,9 +326,9 @@ end
 
 """AC transmission line. `r`/`x`/`b` are
 per-unit BY DOCUMENT CONVENTION on `base_power` (fixed `"pu"`, no discriminator — see the
-Line schema); they are never multiplied by `base_power`. `rating`/`rating_b`/`rating_c`/
-`active_power_flow`/`reactive_power_flow` are power quantities and are multiplied by
-`sys_mbase` (`Line.base_power` is the system base)."""
+Line schema); they are never multiplied by `base_power`. `rating`/`rating_b`/`rating_c`
+are power quantities and are multiplied by `sys_mbase` (`Line.base_power` is the system
+base)."""
 function make_line!(
     sys::OpenAPISystem,
     rec::RecordedOutputs,
@@ -354,8 +349,6 @@ function make_line!(
     set_value!(line, :id, line_id)
     set_value!(line, :name, name)
     set_value!(line, :available, available)
-    set_value!(line, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
-    set_value!(line, :reactive_power_flow, get(d, "qf", 0.0) * sys_mbase, "MVAr")
     set_value!(line, :arc, arc_id)
     set_value!(line, :r, d["br_r"], "pu")
     set_value!(line, :x, d["br_x"], "pu")
@@ -403,8 +396,6 @@ function make_switch_from_zero_impedance_branch!(
     set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :available, available)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
-    set_value!(component, :reactive_power_flow, get(d, "qf", 0.0) * sys_mbase, "MVAr")
     set_value!(component, :arc, arc_id)
     set_value!(component, :base_power, sys_mbase, "MVA")
     set_value!(component, :r, d["br_r"], "pu")
@@ -442,8 +433,6 @@ function make_series_compensator!(
     component_id = _add_series_compensator!(sys, reg, name, available,
         add_arc!(sys, from_id, to_id), (r = d["br_r"], x = d["br_x"]), false, rating,
         sys_mbase;
-        active_power_flow = get(d, "pf", 0.0) * sys_mbase,
-        reactive_power_flow = get(d, "qf", 0.0) * sys_mbase,
         ext = get(d, "ext", Dict{String, Any}()))
     _record_branch_flows!(rec, "SeriesCompensator", component_id, name, d)
     return
@@ -461,8 +450,6 @@ function _add_series_compensator!(
     bypassed::Bool,
     rating::NamedTuple,
     sys_mbase::Float64;
-    active_power_flow = 0.0,
-    reactive_power_flow = 0.0,
     ext = Dict{String, Any}(),
 )
     component = stage(PO.SeriesCompensator)
@@ -470,8 +457,6 @@ function _add_series_compensator!(
     set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :available, available)
-    set_value!(component, :active_power_flow, active_power_flow, "MW")
-    set_value!(component, :reactive_power_flow, reactive_power_flow, "MVAr")
     set_value!(component, :arc, arc_id)
     set_value!(component, :parameter_units, "COMPONENT_BASE")
     set_value!(component, :r, impedance.r, "pu")
@@ -566,8 +551,6 @@ function make_generic_arc_impedance!(
     set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :available, available)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
-    set_value!(component, :reactive_power_flow, get(d, "qf", 0.0) * sys_mbase, "MVAr")
     set_optional_value!(component, :operational_flow_limit,
         _generic_arc_flow_limit(_get_rating(name, d, "rate_a"), sys_mbase), "MW")
     set_value!(component, :arc, arc_id)
@@ -678,8 +661,6 @@ function make_transformer_2w!(
         base_power = base_power,
         base_voltage_primary = _base_voltage_or_nothing(d["base_voltage_from"]),
         base_voltage_secondary = _base_voltage_or_nothing(d["base_voltage_to"]),
-        active_power_flow = get(d, "pf", 0.0) * sys_mbase,
-        reactive_power_flow = get(d, "qf", 0.0) * sys_mbase,
     )
 
     component = stage(PO.TwoWindingTransformer)
@@ -721,8 +702,6 @@ function make_3w_transformer!(
         base_power = d["base_power_12"],
         base_voltage_primary = _base_voltage_or_nothing(d["base_voltage_primary"]),
         base_voltage_secondary = _base_voltage_or_nothing(d["base_voltage_primary"]),
-        active_power_flow = d["active_power_flow_primary"],
-        reactive_power_flow = d["reactive_power_flow_primary"],
     )
     secondary_circuit = _make_transformer_circuit!(
         sys, reg, d, secondary_id, star_id, name;
@@ -736,8 +715,6 @@ function make_3w_transformer!(
         base_power = d["base_power_23"],
         base_voltage_primary = _base_voltage_or_nothing(d["base_voltage_secondary"]),
         base_voltage_secondary = _base_voltage_or_nothing(d["base_voltage_secondary"]),
-        active_power_flow = d["active_power_flow_secondary"],
-        reactive_power_flow = d["reactive_power_flow_secondary"],
     )
     tertiary_circuit = _make_transformer_circuit!(
         sys, reg, d, tertiary_id, star_id, name;
@@ -751,8 +728,6 @@ function make_3w_transformer!(
         base_power = d["base_power_31"],
         base_voltage_primary = _base_voltage_or_nothing(d["base_voltage_tertiary"]),
         base_voltage_secondary = _base_voltage_or_nothing(d["base_voltage_tertiary"]),
-        active_power_flow = d["active_power_flow_tertiary"],
-        reactive_power_flow = d["reactive_power_flow_tertiary"],
     )
 
     component = stage(PO.ThreeWindingTransformer)

@@ -339,8 +339,6 @@ function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs.
         set_value!(bus, :area, area_id)
         set_value!(bus, :load_zone, zone_id)
         set_value!(bus, :base_voltage, d["base_kv"], "kV")
-        set_value!(bus, :angle, d["va"], "rad")
-        set_value!(bus, :magnitude, d["vm"], "pu")
         if haskey(voltage_setpoints, number)
             set_value!(bus, :voltage_setpoint, voltage_setpoints[number], "pu")
         else
