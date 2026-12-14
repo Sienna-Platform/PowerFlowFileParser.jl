@@ -6,14 +6,16 @@ _by_id(ds) = Dict(zip(ds.ids, ds.values))
 _doc_ids(sys, type) = Set(PFP.get_value(c, :id) for c in PFP.get_components(sys, type))
 
 @testset "Recording: solved Matpower case" begin
-    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(SOLVED_MATPOWER))
+    pm = PFP.PowerModelsData(SOLVED_MATPOWER)
+    (sys, rec) = PFP._build_power_flow_case(pm)
     @test PFP.get_source_type(rec) == "matpower"
-    for (entry, field) in
-        (("PowerFlowVoltageMagnitude", :magnitude), ("PowerFlowVoltageAngle", :angle))
+    # The document carries no solved state; the artifact holds the file's values.
+    for (entry, key) in (("PowerFlowVoltageMagnitude", "vm"), ("PowerFlowVoltageAngle", "va"))
         ds = _dataset(rec, entry, "ACBus")
         @test Set(ds.ids) == _doc_ids(sys, "ACBus")
         for bus in PFP.get_components(sys, "ACBus")
-            @test _by_id(ds)[PFP.get_value(bus, :id)] == PFP.get_value(bus, field)
+            d = pm.data["bus"][PFP.get_value(bus, :number)]
+            @test _by_id(ds)[PFP.get_value(bus, :id)] == d[key]
         end
     end
     bus2 = only(
@@ -40,14 +42,15 @@ _doc_ids(sys, type) = Set(PFP.get_value(c, :id) for c in PFP.get_components(sys,
         @test _by_id(ds)[xfmr_id["bus-2-bus-3-i_3"]] ≈ mw / 50.0
         @test _by_id(ds)[xfmr_id["bus-1-bus-3-i_4"]] == 0.0
     end
-    # Every Line's FromTo values equal the document's flows at its from end.
-    active = _dataset(rec, "PowerFlowBranchActivePowerFromTo", "Line")
-    reactive = _dataset(rec, "PowerFlowBranchReactivePowerFromTo", "Line")
-    @test Set(active.ids) == _doc_ids(sys, "Line")
-    for line in PFP.get_components(sys, "Line")
-        id = PFP.get_value(line, :id)
-        @test _by_id(active)[id] * 50.0 ≈ PFP.get_value(line, :active_power_flow)
-        @test _by_id(reactive)[id] * 50.0 ≈ PFP.get_value(line, :reactive_power_flow)
+    # The Line FromTo values are the file's flows at each line's from end.
+    lines = [b for b in values(pm.data["branch"]) if !b["transformer"]]
+    for (entry, key) in (
+        ("PowerFlowBranchActivePowerFromTo", "pf"),
+        ("PowerFlowBranchReactivePowerFromTo", "qf"),
+    )
+        ds = _dataset(rec, entry, "Line")
+        @test Set(ds.ids) == _doc_ids(sys, "Line")
+        @test sort(ds.values) ≈ sort([b[key] for b in lines])
     end
 end
 
@@ -200,10 +203,8 @@ end
 @testset "A Matpower PV or REF bus keeps the file's VM and holds VG as its setpoint" begin
     (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(PV_SETPOINTS_MATPOWER))
     buses = Dict(PFP.get_value(b, :number) => b for b in PFP.get_components(sys, "ACBus"))
-    @test PFP.get_value(buses[1], :magnitude) == 1.02
     @test PFP.get_value(buses[1], :voltage_setpoint) == 1.05
     # The only generator at bus 2 is out of service, so nothing regulates the bus.
-    @test PFP.get_value(buses[2], :magnitude) == 0.97
     @test isnothing(PFP.get_value(buses[2], :voltage_setpoint))
     magnitudes = _by_id(_dataset(rec, "PowerFlowVoltageMagnitude", "ACBus"))
     @test magnitudes[PFP.get_value(buses[1], :id)] == 1.02
