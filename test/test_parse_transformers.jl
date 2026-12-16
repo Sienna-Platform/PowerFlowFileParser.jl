@@ -291,3 +291,39 @@ end
     @test default_windings(1) == [1.0, 1.0, 1.0]
     @test default_windings(3) == [1.0, 1.0, 1.0]
 end
+
+@testset "transformer NMETR/VECGRP/ZCOD are kept in ext ($file)" for (file, has_zcod) in (
+    ("case14_with_pst3w.raw", false),
+    ("case25_v35_savnwb.raw", true),
+)
+    path = joinpath(PSSE_RAW_DIR, file)
+    # Names are often blank, so a record is keyed by its buses and circuit.
+    record_key(i, j, k, ckt) = (i, j, k, strip(ckt))
+    records = Dict(
+        record_key(t["I"], t["J"], t["K"], t["CKT"]) => t for
+        t in open(PowerFlowFileParser._parse_pti_data, path)["TRANSFORMER"]
+    )
+    pm = PowerFlowFileParser.parse_file(path)
+    # A branch the parser reclassifies as a transformer has no PSS/E transformer record.
+    parsed = [
+        x for
+        x in vcat(collect(values(pm["branch"])), collect(values(pm["3w_transformer"])))
+        if first(x["source_id"]) in ("transformer", "transformer3w")
+    ]
+    @test !isempty(parsed)
+    exts = [x["ext"] for x in parsed]
+    for x in parsed
+        ext = x["ext"]
+        record = records[record_key(x["source_id"][2:5]...)]
+        @test ext["NMETR"] == record["NMETR"]
+        @test ext["VECGRP"] == record["VECGRP"]
+        @test haskey(ext, "ZCOD") == has_zcod
+        if has_zcod
+            @test ext["ZCOD"] == record["ZCOD"]
+        end
+    end
+    if has_zcod
+        # Some record sets a non-default ZCOD, so a dropped field would show.
+        @test any(ext -> ext["ZCOD"] != 0, exts)
+    end
+end
