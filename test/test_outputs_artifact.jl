@@ -112,8 +112,14 @@ end
 
 _reader(dir) =
     IS.open_outputs_reader(dir; check = PowerOutputSchemas.check_power_convention)
-_read(reader, entry, type) = IS.read_dataset(Float64, reader, "model", entry, type)[1]
+_read(reader, entry, type) =
+    IS.read_dataset(Float64, reader, "model", PFP._dataset_name(entry, type))[1]
 _axis(reader, type) = IS.read_axis_data(reader, "model", type)
+
+@testset "Dataset name joins entry and component type" begin
+    @test PFP._dataset_name("PowerFlowVoltageAngle", "ACBus") ==
+          "PowerFlowVoltageAngle__ACBus"
+end
 
 @testset "Artifact: solved Matpower case" begin
     dir = joinpath(mktempdir(), "nested", "case")
@@ -145,6 +151,44 @@ _axis(reader, type) = IS.read_axis_data(reader, "model", type)
     @test Set(vec(IS.get_ids(_axis(reader, "Line")))) == _doc_ids(system, "Line")
     @test Set(vec(IS.get_ids(_axis(reader, "TwoWindingTransformer")))) ==
           _doc_ids(system, "TwoWindingTransformer")
+end
+
+@testset "Artifact: dataset identity" begin
+    dir = mktempdir()
+    PFP.write_power_flow_case(dir, SOLVED_MATPOWER)
+    reader = _reader(dir)
+    model = only(IS.get_models(IS.get_document(reader)))
+    datasets = IS.get_datasets(model)
+    @test length(datasets) == 2 + 4 * 2
+    @test length(unique(IS.get_name.(datasets))) == length(datasets)
+    for d in datasets
+        type = split(IS.get_name(d), "__")[2]
+        @test IS.get_name(d) == PFP._dataset_name(IS.get_entry_type(d), type)
+        @test isempty(IS.get_qualifiers(d))
+        @test isempty(IS.get_annotations(d))
+        @test IS.component_column_types(model, d) == [[type]]
+    end
+    branch_signatures = [
+        IS.axis_signature(model, d) for d in datasets if
+        IS.get_entry_type(d) == "PowerFlowBranchActivePowerFromTo"
+    ]
+    @test length(unique(branch_signatures)) == length(branch_signatures) == 2
+end
+
+@testset "Artifact: power convention accepts a power_flow model" begin
+    dir = mktempdir()
+    PFP.write_power_flow_case(dir, SOLVED_MATPOWER)
+    reader = IS.open_outputs_reader(dir; check = PowerOutputSchemas.check_power_convention)
+    @test IS.get_model_type(only(IS.get_models(IS.get_document(reader)))) == "power_flow"
+end
+
+@testset "Artifact: the producer is PowerFlowFileParser" begin
+    for path in (SOLVED_MATPOWER, joinpath(PSSE_RAW_DIR, "case6_3w.raw"))
+        dir = mktempdir()
+        PFP.write_power_flow_case(dir, path)
+        doc = IS.get_document(_reader(dir))
+        @test doc.producer.package == "PowerFlowFileParser"
+    end
 end
 
 @testset "Artifact: cases without branch flows have voltages only" begin
