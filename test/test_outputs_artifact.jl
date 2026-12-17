@@ -116,6 +116,21 @@ _read(reader, entry, type) =
     IS.read_dataset(Float64, reader, "model", PFP._dataset_name(entry, type))[1]
 _axis(reader, type) = IS.read_axis_data(reader, "model", type)
 
+# The fixture has three buses, two Lines (1-2 and 2-1) and two TwoWindingTransformers
+# (2-3 and 1-3, joining buses of different voltage).
+const SOLVED_MATPOWER_DATASETS = Set([
+    "PowerFlowVoltageMagnitude__ACBus",
+    "PowerFlowVoltageAngle__ACBus",
+    "PowerFlowBranchActivePowerFromTo__Line",
+    "PowerFlowBranchActivePowerToFrom__Line",
+    "PowerFlowBranchReactivePowerFromTo__Line",
+    "PowerFlowBranchReactivePowerToFrom__Line",
+    "PowerFlowBranchActivePowerFromTo__TwoWindingTransformer",
+    "PowerFlowBranchActivePowerToFrom__TwoWindingTransformer",
+    "PowerFlowBranchReactivePowerFromTo__TwoWindingTransformer",
+    "PowerFlowBranchReactivePowerToFrom__TwoWindingTransformer",
+])
+
 @testset "Dataset name joins entry and component type" begin
     @test PFP._dataset_name("PowerFlowVoltageAngle", "ACBus") ==
           "PowerFlowVoltageAngle__ACBus"
@@ -140,8 +155,7 @@ end
     bundle_json = joinpath(dir, "system-$(uuid)", "system.json")
     expected_json = PFP.to_json(system, joinpath(mktempdir(), "s.json"))
     @test read(bundle_json, String) == read(expected_json, String)
-    # ACBus has two entries; Line and TwoWindingTransformer have four each.
-    @test length(IS.list_datasets(reader, "model")) == 2 + 4 * 2
+    @test Set(IS.list_datasets(reader, "model")) == SOLVED_MATPOWER_DATASETS
     for ((entry, type), ds) in PFP.get_datasets(rec)
         axis = _axis(reader, type)
         @test vec(IS.get_ids(axis)) == ds.ids
@@ -159,11 +173,11 @@ end
     reader = _reader(dir)
     model = only(IS.get_models(IS.get_document(reader)))
     datasets = IS.get_datasets(model)
-    @test length(datasets) == 2 + 4 * 2
+    @test Set(IS.get_name.(datasets)) == SOLVED_MATPOWER_DATASETS
     @test length(unique(IS.get_name.(datasets))) == length(datasets)
     for d in datasets
         type = split(IS.get_name(d), "__")[2]
-        @test IS.get_name(d) == PFP._dataset_name(IS.get_entry_type(d), type)
+        @test startswith(IS.get_name(d), IS.get_entry_type(d) * "__")
         @test isempty(IS.get_qualifiers(d))
         @test isempty(IS.get_annotations(d))
         @test IS.component_column_types(model, d) == [[type]]
