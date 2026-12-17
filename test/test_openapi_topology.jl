@@ -107,8 +107,6 @@ end
         number = PFP.get_value(bus, :number)
         d = data["bus"][number]
         @test PFP.get_value(bus, :base_voltage) == d["base_kv"]
-        @test PFP.get_value(bus, :angle) == d["va"]
-        @test PFP.get_value(bus, :magnitude) == d["vm"]
         @test PFP.get_value(bus, :voltage_limits).min == d["vmin"]
         @test PFP.get_value(bus, :voltage_limits).max == d["vmax"]
         @test PFP.get_bus_id(reg, number) == PFP.get_value(bus, :id)

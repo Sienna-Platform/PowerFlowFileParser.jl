@@ -40,8 +40,6 @@ end
     PFP.set_value!(line, :name, "L1")
     PFP.set_value!(line, :available, true)
     PFP.set_value!(line, :arc, 0)
-    PFP.set_value!(line, :active_power_flow, 0.0, "MW")
-    PFP.set_value!(line, :reactive_power_flow, 0.0, "MVAr")
     PFP.set_value!(line, :base_power, 100.0, "MVA")
     PFP.set_value!(line, :r, 0.01, "pu")
     PFP.set_value!(line, :x, 0.1, "pu")

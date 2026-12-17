@@ -71,7 +71,6 @@ function make_lcc_line!(
     set_value!(component, :name, name)
     set_value!(component, :available, Bool(d["available"]))
     set_value!(component, :arc, arc_id)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
     set_value!(component, :r, d["r"], "ohm")
     # `control_mode` (PSS/E MDC) selects which schedule the raw SETVL is: a power in MW
     # under POWER, a current in amperes under CURRENT, and nothing under BLOCKED, where the
@@ -107,7 +106,6 @@ function make_lcc_line!(
     set_value!(component, :rectifier_tap_setting, d["rectifier_tap_setting"], "1")
     set_value!(component, :rectifier_tap_limits, d["rectifier_tap_limits"], "1")
     set_value!(component, :rectifier_tap_step, d["rectifier_tap_step"], "1")
-    set_value!(component, :rectifier_delay_angle, d["rectifier_delay_angle"], "rad")
     set_value!(component, :rectifier_capacitor_reactance,
         d["rectifier_capacitor_reactance"],
         "ohm")
@@ -115,7 +113,6 @@ function make_lcc_line!(
     set_value!(component, :inverter_tap_setting, d["inverter_tap_setting"], "1")
     set_value!(component, :inverter_tap_limits, d["inverter_tap_limits"], "1")
     set_value!(component, :inverter_tap_step, d["inverter_tap_step"], "1")
-    set_value!(component, :inverter_extinction_angle, d["inverter_extinction_angle"], "rad")
     set_value!(component, :inverter_capacitor_reactance,
         d["inverter_capacitor_reactance"],
         "ohm")
@@ -164,7 +161,7 @@ function make_generic_hvdc_line!(
     set_value!(component, :id, register!(reg, "TwoTerminalGenericHVDCLine", name))
     set_value!(component, :name, name)
     set_value!(component, :available, d["br_status"] == 1)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
+    set_value!(component, :active_power_setpoint, get(d, "pf", 0.0) * sys_mbase, "MW")
     set_value!(component, :arc, arc_id)
     set_value!(component, :rating, _generic_hvdc_rating(d) * sys_mbase, "MVA")
     set_value!(component, :operational_flow_limit,
@@ -218,17 +215,17 @@ Voltage-source-converter HVDC line (PSS/E `VOLTAGE SOURCE CONVERTER`). Ported fr
 PSCB's `make_vscline`.
 
 Every numeric field `psse.jl` derives from a per-bridge PSS/E record (`rating`/
-`rating_from`/`rating_to`, `reactive_power_limits_from`/`to`, `active_power_flow`) is pre-divided by `baseMVA` at parse time, the same system-pu
+`rating_from`/`rating_to`, `reactive_power_limits_from`/`to`) is pre-divided by `baseMVA` at parse time, the same system-pu
 convention as `data["dcline"]`'s native fields, so this maker multiplies them back by
 `sys_mbase` — `TwoTerminalVSCLine.base_power` is the system base.
 
-`dc_current`("if")/`max_dc_current_from`/`to` are natural currents in A, converted to kA on
+`max_dc_current_from`/`to` are natural currents in A, converted to kA on
 store; `power_factor_weighting_fraction_from`/`to` are bare fractions and pass through unscaled.
 The pm dict's `dc_setpoint_from`/`to` is per-unit on `rated_dc_voltage` when the converter
 controls DC voltage, or on `sys_mbase` when it controls DC power; each lands on the one wire
 field its mode selects, `dc_voltage_setpoint_*` (kV) or `dc_power_setpoint_*` (MW), and the
 other stays absent. Likewise `ac_setpoint_from`/`to` lands on `power_factor_setpoint_*`
-under reactive control. Under AC voltage control the setpoint is the regulated bus's
+under power factor control. Under AC voltage control the setpoint is the regulated bus's
 `ACBus.voltage_setpoint` (see `_bus_voltage_setpoints`), not a converter field. The schema
 keeps HVDC voltages in kV, so a DC voltage setpoint is multiplied by `rated_dc_voltage`.
 
@@ -251,11 +248,8 @@ function make_vscline!(
     set_value!(component, :name, name)
     set_value!(component, :available, Bool(d["available"]))
     set_value!(component, :arc, arc_id)
-    set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
     set_value!(component, :rating, d["rating"] * sys_mbase, "MVA")
     set_value!(component, :g, _vsc_conductance_siemens(d), "S")
-    set_value!(component, :dc_current, get(d, "if", 0.0), "A")
-    set_value!(component, :reactive_power_from, get(d, "qf", 0.0) * sys_mbase, "MVAr")
     if d["dc_voltage_control_from"]
         set_value!(component, :dc_control_from, "DC_VOLTAGE")
         set_value!(
@@ -273,7 +267,7 @@ function make_vscline!(
     if d["ac_voltage_control_from"]
         set_value!(component, :ac_control_from, "AC_VOLTAGE")
     else
-        set_value!(component, :ac_control_from, "AC_REACTIVE_POWER")
+        set_value!(component, :ac_control_from, "AC_POWER_FACTOR")
         set_value!(component, :power_factor_setpoint_from, d["ac_setpoint_from"], "1")
     end
     set_value!(component, :rated_ac_voltage_from, d["base_voltage_from"], "kV")
@@ -296,7 +290,6 @@ function make_vscline!(
         :remote_regulated_bus_from,
         _remote_regulated_bus(reg, Int(get(d, "regulated_bus_number_from", 0)), from_id),
     )
-    set_value!(component, :reactive_power_to, get(d, "qt", 0.0) * sys_mbase, "MVAr")
     if d["dc_voltage_control_to"]
         set_value!(component, :dc_control_to, "DC_VOLTAGE")
         set_value!(
@@ -314,7 +307,7 @@ function make_vscline!(
     if d["ac_voltage_control_to"]
         set_value!(component, :ac_control_to, "AC_VOLTAGE")
     else
-        set_value!(component, :ac_control_to, "AC_REACTIVE_POWER")
+        set_value!(component, :ac_control_to, "AC_POWER_FACTOR")
         set_value!(component, :power_factor_setpoint_to, d["ac_setpoint_to"], "1")
     end
     set_value!(component, :rated_ac_voltage_to, d["base_voltage_to"], "kV")
@@ -423,7 +416,7 @@ Create one `AreaInterchange` per `data["interarea_transfer"]` entry. Ported from
 `interarea_transfer` block inside PSCB's `read_bus!`, grouped here with the other
 DC/interchange readers rather than with `topology.jl`'s bus reader.
 
-`active_power_flow` is PFFP's raw `PTRAN`, which the PSS/E manual defines as "MW
+`scheduled_transfer` is PFFP's raw `PTRAN`, which the PSS/E manual defines as "MW
 comprising this transfer" and which `_make_per_unit!` never touches
 (`interarea_transfer` is not a native PowerModels section), so it is already natural MW.
 (PSCB's oracle multiplied it by `sys_mbase` a second time.)
@@ -465,7 +458,7 @@ function read_area_interchanges!(sys::OpenAPISystem, data::Dict; kwargs...)
         set_value!(component, :id, register!(reg, "AreaInterchange", name))
         set_value!(component, :name, name)
         set_value!(component, :available, true)
-        set_value!(component, :active_power_flow, d["power_transfer"], "MW")
+        set_value!(component, :scheduled_transfer, d["power_transfer"], "MW")
         set_value!(component, :from_area, get_id(reg, "Area", area_from_name))
         set_value!(component, :to_area, get_id(reg, "Area", area_to_name))
         set_value!(component, :flow_limits,

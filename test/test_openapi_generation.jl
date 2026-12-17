@@ -19,8 +19,6 @@ function _register_test_bus!(sys::PFP.OpenAPISystem)
     PFP.set_value!(bus, :available, true)
     PFP.set_value!(bus, :bustype, "PQ")
     PFP.set_value!(bus, :base_voltage, 100.0, "kV")
-    PFP.set_value!(bus, :angle, 0.0, "rad")
-    PFP.set_value!(bus, :magnitude, 1.0, "pu")
     PFP.set_value!(bus, :voltage_limits, (min = 0.9, max = 1.1), "pu")
     PFP.add_component!(sys, bus)
     return id
@@ -41,6 +39,7 @@ end
     sys = PFP.build_openapi_system(fourteen_bus_pm_data())
     data = fourteen_bus_pm_data().data
     sys_mbase = PFP.get_base_power(sys)
+    regulating_buses = (101, 108, 110)
     for gen in PFP.get_components(sys, "ThermalStandard")
         d = only(
             v for v in values(data["gen"]) if
@@ -48,8 +47,14 @@ end
         )
         mbase = d["mbase"]
         base_conversion = sys_mbase / mbase
-        @test PFP.get_value(gen, :active_power) ≈ d["pg"] * base_conversion * mbase
-        @test PFP.get_value(gen, :reactive_power) ≈ d["qg"] * base_conversion * mbase
+        @test PFP.get_value(gen, :active_power_setpoint) ≈
+              d["pg"] * base_conversion * mbase
+        if d["gen_bus"] in regulating_buses
+            @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
+        else
+            @test PFP.get_value(gen, :reactive_power_setpoint) ≈
+                  d["qg"] * base_conversion * mbase
+        end
         @test PFP.get_value(gen, :rating) ≈
               sqrt(d["pmax"]^2 + d["qmax"]^2) * base_conversion * mbase
         @test PFP.get_value(gen, :active_power_limits).min ≈
@@ -67,6 +72,52 @@ end
         bus = _bus_component(sys, d["gen_bus"])
         @test PFP.get_value(gen, :bus) == PFP.get_value(bus, :id)
     end
+end
+
+@testset "14-bus reactive setpoints: offline and WMOD 2 generators keep QG, regulating ones drop it" begin
+    pm = fourteen_bus_pm_data()
+    gens = values(pm.data["gen"])
+    offline = only(g for g in gens if g["gen_bus"] == 110)
+    wmod2 = only(g for g in gens if g["gen_bus"] == 108)
+    offline["gen_status"] = 0
+    wmod2["m_control_mode"] = 2
+    sys = PFP.build_openapi_system(pm)
+    setpoint(bus) = PFP.get_value(
+        only(
+            g for g in PFP.get_components(sys, "ThermalStandard") if
+            PFP.get_value(g, :bus) == PFP.get_value(_bus_component(sys, bus), :id)
+        ),
+        :reactive_power_setpoint,
+    )
+    @test setpoint(110) ≈ 2708.623
+    @test setpoint(108) ≈ -4.997
+    @test setpoint(111) ≈ 784.759
+end
+
+@testset "a voltage-regulating generator carries no reactive power setpoint" begin
+    sys = PFP.OpenAPISystem(100.0)
+    reg = PFP.get_registry(sys)
+    bus = _register_test_bus!(sys)
+    d = Dict{String, Any}(
+        "mbase" => 100.0, "gen_status" => true, "pg" => 0.6, "qg" => 0.1,
+        "pmax" => 0.8, "pmin" => 0.0, "qmax" => 0.3, "qmin" => -0.3,
+        "voltage_regulating" => true,
+    )
+    PFP.make_thermal_generator!(sys, reg, bus, d, "g1", 100.0)
+    PFP.make_synchronous_condenser!(sys, reg, bus, d, "sc1", 100.0)
+    d["voltage_regulating"] = false
+    PFP.make_synchronous_condenser!(sys, reg, bus, d, "sc2", 100.0)
+    gen = only(PFP.get_components(sys, "ThermalStandard"))
+    @test PFP.get_value(gen, :active_power_setpoint) ≈ 60.0
+    @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
+    conds = Dict(
+        PFP.get_value(c, :name) => c for
+        c in PFP.get_components(sys, "SynchronousCondenser")
+    )
+    @test PFP.get_value(conds["sc1"], :control_mode) == "VOLTAGE"
+    @test isnothing(PFP.get_value(conds["sc1"], :reactive_power_setpoint))
+    @test PFP.get_value(conds["sc2"], :control_mode) == "FIXED"
+    @test PFP.get_value(conds["sc2"], :reactive_power_setpoint) ≈ 10.0
 end
 
 @testset "ThermalStandard fields are per-unit-on-own-mbase under COMPONENT_BASE, mbase != sys_mbase" begin
@@ -91,8 +142,8 @@ end
     PFP.apply_device_base_conversion!(sys)
     gen = only(PFP.get_components(sys, "ThermalStandard"))
     base_conversion = 100.0 / 50.0
-    @test PFP.get_value(gen, :active_power) ≈ d["pg"] * base_conversion
-    @test PFP.get_value(gen, :reactive_power) ≈ d["qg"] * base_conversion
+    @test PFP.get_value(gen, :active_power_setpoint) ≈ d["pg"] * base_conversion
+    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ d["qg"] * base_conversion
     @test PFP.get_value(gen, :active_power_limits).min ≈ d["pmin"] * base_conversion
     @test PFP.get_value(gen, :active_power_limits).max ≈ d["pmax"] * base_conversion
     @test PFP.get_value(gen, :reactive_power_limits).min ≈ d["qmin"] * base_conversion
@@ -136,7 +187,7 @@ end
         @test cost.start_up.value == 0.0
         @test cost.shut_down == 0.0
         # variable_operation_cost is a `ProductionVariableCostCurve` oneOf wrapper
-        # (`Union{CostCurve, FuelCurve}`) now, one `.value` deep from the CostCurve itself.
+        # (`Union{CostCurve, EnergyInputCurve}`) now, one `.value` deep from the CostCurve itself.
         variable = cost.variable_operation_cost.value
         @test variable.power_units.value == "NATURAL_UNITS"
         function_data = variable.value_curve.value.function_data.value
@@ -241,7 +292,7 @@ end
     @test cost.start_up.value == 0.0
     @test cost.shut_down == 0.0
     # variable_operation_cost is a `ProductionVariableCostCurve` oneOf wrapper
-    # (`Union{CostCurve, FuelCurve}`) now, one `.value` deep from the CostCurve itself.
+    # (`Union{CostCurve, EnergyInputCurve}`) now, one `.value` deep from the CostCurve itself.
     cost_curve = cost.variable_operation_cost.value
     @test cost_curve.power_units.value == "NATURAL_UNITS"
     fd = cost_curve.value_curve.value.function_data.value
@@ -355,8 +406,9 @@ end
     PFP.make_renewable_dispatch!(sys, reg, bus, d, "wind1", 100.0)
     gen = only(PFP.get_components(sys, "RenewableDispatch"))
     @test PFP.get_value(gen, :rating) ≈ sqrt(0.3^2 + 0.1^2) * 100.0
-    @test PFP.get_value(gen, :active_power) ≈ 20.0
-    @test PFP.get_value(gen, :reactive_power) ≈ 5.0
+    @test PFP.get_value(gen, :active_power_setpoint) ≈ 20.0
+    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 5.0
+    @test isnothing(PFP.get_value(gen, :power_factor_setpoint))
     @test PFP.get_value(gen, :base_power) == 50.0
 end
 
@@ -390,8 +442,8 @@ end
     @test PFP.get_value(storage, :rating) ≈ 15.0  # oracle: 0.15 * 0.15 = 0.0225
     @test PFP.get_value(storage, :storage_capacity) ≈ 50.0
     # ps/qs are system-pu withdrawals; PSY's fields are injections.
-    @test PFP.get_value(storage, :active_power) ≈ -2.0
-    @test PFP.get_value(storage, :reactive_power) ≈ -1.0
+    @test PFP.get_value(storage, :active_power_setpoint) ≈ -2.0
+    @test PFP.get_value(storage, :reactive_power_setpoint) ≈ -1.0
     @test PFP.get_value(storage, :input_active_power_limits).min == 0.0
     @test PFP.get_value(storage, :input_active_power_limits).max ≈ 5.0
     @test PFP.get_value(storage, :output_active_power_limits).max ≈ 6.0
@@ -427,12 +479,12 @@ end
     @test PFP.get_value(storage, :base_power) == 100.0
     @test PFP.get_value(storage, :storage_capacity) ≈ d["energy_rating"]
     @test PFP.get_value(storage, :rating) ≈ d["thermal_rating"]
-    @test PFP.get_value(storage, :active_power) ≈ -0.6
+    @test PFP.get_value(storage, :active_power_setpoint) ≈ -0.6
     @test PFP.get_value(storage, :input_active_power_limits).min == 0.0
     @test PFP.get_value(storage, :input_active_power_limits).max ≈ d["charge_rating"]
     @test PFP.get_value(storage, :output_active_power_limits).min == 0.0
     @test PFP.get_value(storage, :output_active_power_limits).max ≈ d["discharge_rating"]
-    @test PFP.get_value(storage, :reactive_power) ≈ -0.1
+    @test PFP.get_value(storage, :reactive_power_setpoint) ≈ -0.1
     @test PFP.get_value(storage, :reactive_power_limits).min ≈ -d["qmax"]
     @test PFP.get_value(storage, :reactive_power_limits).max ≈ -d["qmin"]
     # Dimensionless / ratio fields: untouched by COMPONENT_BASE either way.
@@ -494,7 +546,7 @@ end
     @test isempty(PFP.get_components(sys, "HydroReservoir"))
     hydro = only(PFP.get_components(sys, "HydroDispatch"))
     @test PFP.get_value(hydro, :name) == "hy1"
-    @test PFP.get_value(hydro, :active_power) ≈ 500.0
+    @test PFP.get_value(hydro, :active_power_setpoint) ≈ 500.0
 end
 
 @testset "hydro, renewable and storage makers carry their pm dict entry's ext" begin
@@ -573,7 +625,7 @@ end
     sys = PFP.OpenAPISystem(100.0)
     reg = PFP.get_registry(sys)
     _register_test_bus!(sys)
-    data = Dict{String, Any}("gen" => Dict{String, Any}())
+    data = Dict{String, Any}("gen" => Dict{String, Any}(), "bus" => Dict{String, Any}())
     PFP.read_generation!(sys, data)
     @test isempty(PFP.get_components(sys, "ThermalStandard"))
 end

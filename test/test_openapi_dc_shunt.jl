@@ -5,7 +5,6 @@
     line = only(PFP.get_components(sys, "TwoTerminalLCCLine"))
 
     @test PFP.get_value(line, :available) == d["available"]
-    @test PFP.get_value(line, :active_power_flow) ≈ d["pf"] * 100.0
     @test PFP.get_value(line, :r) == d["r"]
     @test PFP.get_value(line, :rating) == abs(d["transfer_setpoint"])
     # MDC=1: POWER holds the MW schedule; the current schedule stays absent.
@@ -80,7 +79,7 @@ end
     base = pm.data["baseMVA"]
 
     @test PFP.get_value(line, :available) == (d["br_status"] == 1)
-    @test PFP.get_value(line, :active_power_flow) ≈ d["pf"] * base
+    @test PFP.get_value(line, :active_power_setpoint) ≈ d["pf"] * base
     @test PFP.get_value(line, :rating) ≈
           maximum(abs, (d["pminf"], d["pmaxf"], d["pmint"], d["pmaxt"])) * base
     limit = PFP.get_value(line, :operational_flow_limit)
@@ -141,11 +140,11 @@ end
     )
     # The fixture's bus-101 SWITCHED SHUNT record declares BINIT = 50.00 and B1 = 100.00,
     # so both must read back in the RAW's own MVAr rather than the pm dict's 0.5/1.0 pu.
-    # BINIT is the SOLVED admittance: a PSS/E switched shunt has no fixed base term
+    # BINIT is the as-set admittance: a PSS/E switched shunt has no fixed base term
     # (#1774), so SwitchedAdmittance dropped the fixed `Y` field entirely — total
-    # admittance is `number_engaged` steps of `y_increase`, with `solved_admittance`
+    # admittance is `number_engaged` steps of `y_increase`, with `admittance_setting`
     # overriding when present.
-    @test PFP.get_value(shunt, :solved_admittance) == 50.0
+    @test PFP.get_value(shunt, :admittance_setting) == 50.0
     @test only(y_increase).imag == 100.0
     # MODSW=1 is a voltage mode: VSWLO/VSWHI land on voltage_limits, the reactive band
     # stays absent.
@@ -174,8 +173,6 @@ function _dc_shunt_bus!(sys::PFP.OpenAPISystem, number::Int, name::AbstractStrin
     PFP.set_value!(bus, :available, true)
     PFP.set_value!(bus, :bustype, "PQ")
     PFP.set_value!(bus, :base_voltage, 100.0, "kV")
-    PFP.set_value!(bus, :angle, 0.0, "rad")
-    PFP.set_value!(bus, :magnitude, 1.0, "pu")
     PFP.set_value!(bus, :voltage_limits, (min = 0.9, max = 1.1), "pu")
     PFP.add_component!(sys, bus)
     return id
@@ -230,7 +227,6 @@ end
     @test PFP.get_value(facts, :control_mode) == "NML"
     @test PFP.get_value(facts, :available) == d["available"]
     @test PFP.get_value(facts, :max_shunt_current) == d["max_shunt_current"]
-    @test PFP.get_value(facts, :reactive_power_required) == 0.0
     # FCREG = 0 regulates the sending end bus: null `remote_regulated_bus`, and the FACTS
     # VSET lands on that bus.
     @test d["regulated_bus_number"] == 0
@@ -308,7 +304,7 @@ function _two_area_pm_data(; power_transfer::Float64 = 50.0, area_to::Int = 2)
     )
 end
 
-@testset "AreaInterchange.active_power_flow is PTRAN in natural MW" begin
+@testset "AreaInterchange.scheduled_transfer is PTRAN in natural MW" begin
     pm = PFP.PowerModelsData(
         joinpath(@__DIR__, "fixtures", "synthetic_v35_interarea_transfer.raw"),
     )
@@ -321,7 +317,7 @@ end
     sys = PFP.build_openapi_system(pm)
     ai = only(PFP.get_components(sys, "AreaInterchange"))
     @test PFP.get_value(ai, :name) == "1_2_A"
-    @test PFP.get_value(ai, :active_power_flow) == 25.0  # not 25 * 100 (#74)
+    @test PFP.get_value(ai, :scheduled_transfer) == 25.0  # not 25 * 100 (#74)
     @test _matches_nt(
         PFP.get_value(ai, :flow_limits),
         (from_to = -1.0e6, to_from = 1.0e6),
@@ -349,7 +345,7 @@ end
     @test isempty(PFP.get_components(sys, "AreaInterchange"))
 end
 
-"""Minimal synthetic `vscline` entry for the DC_POWER/AC_REACTIVE_POWER case. No fixture
+"""Minimal synthetic `vscline` entry for the DC_POWER/AC_POWER_FACTOR case. No fixture
 on hand carries a `vscline` section."""
 function _synthetic_vscline_dict()
     return Dict{String, Any}(
@@ -375,7 +371,7 @@ function _synthetic_vscline_dict()
     )
 end
 
-@testset "TwoTerminalVSCLine: DC_POWER/AC_REACTIVE_POWER case ×sys_mbase where PFFP pre-scales" begin
+@testset "TwoTerminalVSCLine: DC_POWER/AC_POWER_FACTOR case ×sys_mbase where PFFP pre-scales" begin
     data = merge(
         Dict{String, Any}(
             "baseMVA" => 100.0, "source_type" => "pti",
@@ -405,15 +401,12 @@ end
     PFP.make_vscline!(sys, reg, "vsc1", d, from_id, to_id, PFP.get_base_power(sys))
     vsc = only(PFP.get_components(sys, "TwoTerminalVSCLine"))
     @test PFP.get_value(vsc, :dc_control_from) == "DC_POWER"
-    @test PFP.get_value(vsc, :ac_control_from) == "AC_REACTIVE_POWER"
-    @test PFP.get_value(vsc, :active_power_flow) ≈ 0.05 * 100.0
+    @test PFP.get_value(vsc, :ac_control_from) == "AC_POWER_FACTOR"
     @test PFP.get_value(vsc, :rating) ≈ 1.0 * 100.0
     @test PFP.get_value(vsc, :dc_power_setpoint_from) ≈ 0.02 * 100.0
     @test PFP.get_value(vsc, :dc_voltage_setpoint_from) === PFP.ABSENT
     @test PFP.get_value(vsc, :power_factor_setpoint_from) == 1.0
     @test PFP.get_value(vsc, :remote_regulated_bus_from) === nothing
-    # The RAW records currents in A; the schema stores kA.
-    @test PFP.get_value(vsc, :dc_current) ≈ 10.0 / 1000
     # The pm dict keeps the RAW's RDC in ohms: r = 0.5 ohm, so g = 2 S.
     @test PFP.get_value(vsc, :g) ≈ 1.0 / 0.5
     @test PFP.get_value(vsc, :max_dc_current_from) ≈ 100.0 / 1000
@@ -519,4 +512,16 @@ end
     @test PFP.get_value(vsc, :dc_power_setpoint_to) == 40.0
     PFP.set_value!(vsc, :power_factor_setpoint_to, 0.95, "1")
     @test PFP.get_value(vsc, :power_factor_setpoint_to) == 0.95
+end
+
+@testset "SwitchedAdmittance: an unsolved v35 shunt with BINIT as a starting value has no admittance_setting" begin
+    pm = PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_switched_shunt.raw"))
+    sys = PFP.build_openapi_system(pm)
+    shunt = only(
+        s for s in PFP.get_components(sys, "SwitchedAdmittance") if
+        PFP.get_value(s, :bus) == PFP.get_bus_id(PFP.get_registry(sys), 2) &&
+        PFP.get_value(s, :control_mode) == "DISCRETE_VOLTAGE"
+    )
+    @test isnothing(PFP.get_value(shunt, :admittance_setting))
+    @test PFP.get_value(shunt, :number_engaged) == [3, 0]
 end

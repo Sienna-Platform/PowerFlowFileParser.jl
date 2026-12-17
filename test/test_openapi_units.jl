@@ -7,9 +7,9 @@ end
 @testset "set_value! assigns units that have no conversion factor" begin
     # to_default is 0.0 for Angle and null for pu bases, so no factor exists.
     # Assignment must still work when source and target already agree.
-    bus = PFP.stage(PFP.PC.ACBus)
-    PFP.set_value!(bus, :angle, 0.3, "rad")
-    @test PFP.get_value(bus, :angle) == 0.3
+    circuit = PFP.stage(PFP.PO.TransformerCircuit)
+    PFP.set_value!(circuit, :alpha, 0.3, "rad")
+    @test PFP.get_value(circuit, :alpha) == 0.3
 
     line = PFP.stage(PFP.PO.Line)
     PFP.set_value!(line, :r, 0.003, "pu")
@@ -35,8 +35,8 @@ end
     @test PFP.get_value(storage, :storage_capacity) ≈ 1.0
 
     converter = PFP.stage(PFP.PO.InterconnectingConverter)
-    PFP.set_value!(converter, :dc_current, 1500.0, "A")
-    @test PFP.get_value(converter, :dc_current) ≈ 1.5
+    PFP.set_value!(converter, :max_dc_current, 1500.0, "A")
+    @test PFP.get_value(converter, :max_dc_current) ≈ 1.5
 end
 
 @testset "set_value! rejects a cross-quantity conversion" begin
@@ -48,21 +48,21 @@ end
 end
 
 @testset "set_value! converts degrees to radians" begin
-    bus = PFP.stage(PFP.PC.ACBus)
-    PFP.set_value!(bus, :angle, 180.0, "deg")
-    @test PFP.get_value(bus, :angle) ≈ pi
-    PFP.set_value!(bus, :angle, 0.0, "deg")
-    @test PFP.get_value(bus, :angle) == 0.0
+    circuit = PFP.stage(PFP.PO.TransformerCircuit)
+    PFP.set_value!(circuit, :alpha, 180.0, "deg")
+    @test PFP.get_value(circuit, :alpha) ≈ pi
+    PFP.set_value!(circuit, :alpha, 0.0, "deg")
+    @test PFP.get_value(circuit, :alpha) == 0.0
 end
 
 @testset "a pu property converts from the unit its base is declared in" begin
     bus = PFP.stage(PFP.PC.ACBus)
     PFP.set_value!(bus, :base_voltage, 138.0, "kV")
-    PFP.set_value!(bus, :magnitude, 141.45, "kV")
-    @test PFP.get_value(bus, :magnitude) ≈ 1.025
+    PFP.set_value!(bus, :voltage_setpoint, 141.45, "kV")
+    @test PFP.get_value(bus, :voltage_setpoint) ≈ 1.025
 
-    PFP.set_value!(bus, :magnitude, 1.0, "pu")
-    @test PFP.get_value(bus, :magnitude) == 1.0
+    PFP.set_value!(bus, :voltage_setpoint, 1.0, "pu")
+    @test PFP.get_value(bus, :voltage_setpoint) == 1.0
 end
 
 @testset "a compound pu property converts every member onto the base" begin
@@ -75,15 +75,20 @@ end
 
 @testset "converting onto an unset base names the base property" begin
     bus = PFP.stage(PFP.PC.ACBus)
-    @test_throws IS.DataFormatError PFP.set_value!(bus, :magnitude, 141.45, "kV")
+    @test_throws IS.DataFormatError PFP.set_value!(bus, :voltage_setpoint, 141.45, "kV")
 end
 
 @testset "a non-positive base is rejected rather than stored as Inf or NaN" begin
     # PSS/E writes BASKV = 0.0 for buses with no specified base.
     zero_base = PFP.stage(PFP.PC.ACBus)
     PFP.set_value!(zero_base, :base_voltage, 0.0, "kV")
-    @test_throws IS.DataFormatError PFP.set_value!(zero_base, :magnitude, 138.0, "kV")
-    @test_throws IS.DataFormatError PFP.set_value!(zero_base, :magnitude, 0.0, "kV")
+    @test_throws IS.DataFormatError PFP.set_value!(
+        zero_base,
+        :voltage_setpoint,
+        138.0,
+        "kV",
+    )
+    @test_throws IS.DataFormatError PFP.set_value!(zero_base, :voltage_setpoint, 0.0, "kV")
     @test_throws IS.DataFormatError PFP.set_value!(
         zero_base,
         :voltage_limits,
@@ -93,28 +98,33 @@ end
 
     negative_base = PFP.stage(PFP.PC.ACBus)
     PFP.set_value!(negative_base, :base_voltage, -138.0, "kV")
-    @test_throws IS.DataFormatError PFP.set_value!(negative_base, :magnitude, 138.0, "kV")
+    @test_throws IS.DataFormatError PFP.set_value!(
+        negative_base,
+        :voltage_setpoint,
+        138.0,
+        "kV",
+    )
 end
 
 @testset "get_value rejects a non-positive base" begin
     bus = PFP.stage(PFP.PC.ACBus)
     PFP.set_value!(bus, :base_voltage, 0.0, "kV")
-    PFP.set_value!(bus, :magnitude, 1.0, "pu")
-    @test_throws IS.DataFormatError PFP.get_value(bus, :magnitude, "kV")
+    PFP.set_value!(bus, :voltage_setpoint, 1.0, "pu")
+    @test_throws IS.DataFormatError PFP.get_value(bus, :voltage_setpoint, "kV")
 end
 
 @testset "get_value onto an unset base names the base property" begin
     bus = PFP.stage(PFP.PC.ACBus)
-    PFP.set_value!(bus, :magnitude, 1.025, "pu")
-    @test_throws IS.DataFormatError PFP.get_value(bus, :magnitude, "kV")
+    PFP.set_value!(bus, :voltage_setpoint, 1.025, "pu")
+    @test_throws IS.DataFormatError PFP.get_value(bus, :voltage_setpoint, "kV")
 end
 
 @testset "get_value expresses a pu value in the base's unit" begin
     bus = PFP.stage(PFP.PC.ACBus)
     PFP.set_value!(bus, :base_voltage, 138.0, "kV")
-    PFP.set_value!(bus, :magnitude, 1.025, "pu")
-    @test PFP.get_value(bus, :magnitude) == 1.025
-    @test PFP.get_value(bus, :magnitude, "kV") ≈ 141.45
+    PFP.set_value!(bus, :voltage_setpoint, 1.025, "pu")
+    @test PFP.get_value(bus, :voltage_setpoint) == 1.025
+    @test PFP.get_value(bus, :voltage_setpoint, "kV") ≈ 141.45
 end
 
 @testset "the base mechanism is not ACBus-specific" begin

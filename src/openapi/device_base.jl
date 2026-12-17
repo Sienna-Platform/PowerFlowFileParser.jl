@@ -16,7 +16,7 @@
 # A field converts when, mechanically:
 #   - it declares a unit (`IC.has_declared_unit`);
 #   - that unit is not relative to a sibling field (`!IC.has_unit_base` — e.g.
-#     `ACBus.magnitude` is already pu on `base_voltage` regardless of document unit
+#     `ACBus.voltage_limits` is already pu on `base_voltage` regardless of document unit
 #     system, so it is untouched here);
 #   - its unit is fixed (`IC.unit_discriminator` is `nothing`) — see the next section for
 #     what happens when it is not;
@@ -118,7 +118,7 @@ const _DEVICEBASE_INSTANCE_DISPATCHED = Dict{Tuple{String, Symbol}, Symbol}(
     # document convention scales them.
     # `TransformerCircuit`'s five control bands each carry a fixed unit and take the
     # fixed-unit path: the tap, angle and voltage bands are non-power and skip, the MW and
-    # MVAr bands convert on the circuit's own base like `active_power_flow`.
+    # MVAr bands convert on the circuit's own base like `rating`.
     ("TwoTerminalVSCLine", :dc_voltage_setpoint_from) => :skip,
     ("TwoTerminalVSCLine", :dc_voltage_setpoint_to) => :skip,
     # admittance_units always "COMPONENT_MVAR" (shunt.jl) -- PowerSystems' own to_openapi
@@ -131,9 +131,9 @@ const _DEVICEBASE_INSTANCE_DISPATCHED = Dict{Tuple{String, Symbol}, Symbol}(
     # BINIT (PowerSystems.jl#1774) is the same COMPONENT_MVAR-on-system-base quantity as `Y`
     # and `Y_increase` above -- PSY's own to_openapi scales it by the SYSTEM base in both
     # document conventions -- so it takes their classification, not a device-base conversion.
-    # `solved_admittance` replaced SwitchedAdmittance's old fixed `Y` field entirely, sharing
+    # `admittance_setting` replaced SwitchedAdmittance's old fixed `Y` field entirely, sharing
     # `y_increase`'s admittance_units-discriminated unit, hence the same `:skip`.
-    ("SwitchedAdmittance", :solved_admittance) => :skip,
+    ("SwitchedAdmittance", :admittance_setting) => :skip,
     # parameter_units/dc_voltage_units/admittance_units always "NATURAL_UNITS" for the
     # PSS/E-native LCC/VSC fields (dc_branch.jl) -- fixed ohm/kV/S regardless of the
     # run's power_units, the mirror image of the COMPONENT_BASE cases above.

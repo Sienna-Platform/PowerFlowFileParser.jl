@@ -13,7 +13,7 @@ The two `set_value!` arities are the enforcement, as before: a property that dec
 unit can only be written by the 4-argument form, and one that does not can only be written
 by the 3-argument form, so the check cannot be skipped by choosing the shorter call.
 
-A property annotated `x-unit-base` (`ACBus.magnitude`/`voltage_limits`, `Source.
+A property annotated `x-unit-base` (`ACBus.voltage_limits`, `Source.
 internal_voltage`, ...) is per-unit on a SIBLING PROPERTY'S OWN VALUE rather than a fixed
 scalar factor; assigning or reading one converts through that sibling's own declared unit,
 so the sibling must be staged first.
