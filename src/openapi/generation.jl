@@ -171,6 +171,19 @@ function _set_remote_regulated_bus!(component, reg::IdRegistry, pm_gen::Dict, bu
     return
 end
 
+"""
+Reactive power setpoint of a generator, in natural MVAr. PSS/E `QG` and MATPOWER `Qg` are a
+solved value while the generator regulates a bus voltage, and a fixed setpoint otherwise. The
+schema stores only the setpoint, so a regulating generator gets `nothing`.
+`read_generation!` marks the regulating generators with `"voltage_regulating"`.
+"""
+function _reactive_power_setpoint(pm_gen::Dict, reactive_power::Real)
+    if get(pm_gen, "voltage_regulating", false)
+        return nothing
+    end
+    return reactive_power
+end
+
 """Copy a generator's PSS/E `ext` blob, folding in the source-impedance fields PSCB
 stashes there under `"r"`/`"x"`/`"rt"`/`"xt"` when present. Ported from the `ext`-merging
 block shared by PSCB's `make_thermal_gen` and `make_synchronous_condenser`."""
@@ -247,11 +260,12 @@ function make_thermal_generator!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     _set_dynamic_injector!(component, reg, gen_name)
     set_value!(component, :operation_cost, make_thermal_cost(gen_name, pm_gen, sys_mbase))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
-        _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
         "MW")
@@ -291,11 +305,12 @@ function _make_hydro_dispatch_body!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_hydro_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
-        _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
         "MW")
@@ -360,15 +375,16 @@ function make_renewable_dispatch!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_renewable_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
-        _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :reactive_power_limits,
         _natural_value(reactive_power_limits, mbase), "MVAr")
-    set_value!(component, :power_factor, 1.0, "1")
+    set_value!(component, :power_factor_setpoint, nothing, "1")
     set_value!(component, :base_power, mbase, "MVA")
     add_component!(sys, component)
     set_component_ext!(sys, component, get(pm_gen, "ext", Dict{String, Any}()))
@@ -394,14 +410,15 @@ function make_renewable_nondispatch!(
     set_value!(component, :available, Bool(pm_gen["gen_status"]))
     set_value!(component, :bus, bus_id)
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power,
+    set_value!(component, :active_power_setpoint,
         _natural_value(pm_gen["pg"] * base_conversion, mbase),
         "MW")
-    set_value!(component, :reactive_power,
-        _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
     set_value!(component, :rating,
         _natural_value(Float64(pm_gen["pmax"]) * base_conversion, mbase), "MVA")
-    set_value!(component, :power_factor, 1.0, "1")
+    set_value!(component, :power_factor_setpoint, nothing, "1")
     set_value!(component, :base_power, mbase, "MVA")
     add_component!(sys, component)
     set_component_ext!(sys, component, get(pm_gen, "ext", Dict{String, Any}()))
@@ -432,8 +449,14 @@ function make_synchronous_condenser!(
     set_value!(component, :bus, bus_id)
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     _set_dynamic_injector!(component, reg, gen_name)
-    set_value!(component, :reactive_power,
-        _natural_value(pm_gen["qg"] * base_conversion, mbase), "MVAr")
+    if get(pm_gen, "voltage_regulating", false)
+        set_value!(component, :control_mode, "VOLTAGE")
+    else
+        set_value!(component, :control_mode, "FIXED")
+    end
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :reactive_power_limits,
         _natural_value(reactive_power_limits, mbase), "MVAr")
@@ -449,7 +472,7 @@ Generic battery storage from a `data["storage"]` entry.
 `_make_per_unit!` leaves every storage power/energy field in system-base pu, so they all
 convert with `sys_mbase`, which is also the `base_power` (PowerModels storage carries no
 device base of its own). PowerModels defines `ps`/`qs` as power *withdrawn*, while PSY's
-`active_power`/`reactive_power` are injections, so they are negated. (PSCB's oracle used
+`active_power_setpoint`/`reactive_power_setpoint` are injections, so they are negated. (PSCB's oracle used
 the raw, system-pu `thermal_rating` as both `rating` and `base_power`.)
 """
 function make_storage!(
@@ -490,7 +513,8 @@ function make_storage!(
     set_value!(component, :storage_level_limits, IC.MinMax(; min = 0.0, max = 1.0))
     set_value!(component, :initial_storage_capacity_level, d["energy"] / energy_rating, "1")
     set_value!(component, :rating, _natural_value(d["thermal_rating"], sys_mbase), "MVA")
-    set_value!(component, :active_power, _natural_value(-d["ps"], sys_mbase), "MW")
+    set_value!(component, :active_power_setpoint, _natural_value(-d["ps"], sys_mbase),
+        "MW")
     set_value!(
         component,
         :input_active_power_limits,
@@ -508,7 +532,7 @@ function make_storage!(
         :efficiency,
         IC.InOut(; in = d["charge_efficiency"], out = d["discharge_efficiency"]),
     )
-    set_value!(component, :reactive_power, _natural_value(-d["qs"], sys_mbase),
+    set_value!(component, :reactive_power_setpoint, _natural_value(-d["qs"], sys_mbase),
         "MVAr")
     set_value!(
         component,
@@ -676,8 +700,12 @@ function read_generation!(sys::OpenAPISystem, data::Dict; kwargs...)
     records = get(kwargs, :dyr, DynamicRecords())
     used = Set{Tuple{Int, String}}()
     frequency = _dynamics_frequency(data, records)
+    bus_types =
+        Dict{Int, Int}(Int(d["bus_i"]) => Int(d["bus_type"]) for d in values(data["bus"]))
 
-    for (gen_key, pm_gen) in _sorted_pm_entries(data["gen"])
+    for (gen_key, gen_entry) in _sorted_pm_entries(data["gen"])
+        pm_gen = merge(gen_entry,
+            Dict("voltage_regulating" => _gen_regulates_voltage(bus_types, gen_entry)))
         gen_name = String(_get_name(pm_gen))
         bus_id = get_bus_id(reg, Int(pm_gen["gen_bus"]))
         fuel = get(pm_gen, "fuel", "OTHER")

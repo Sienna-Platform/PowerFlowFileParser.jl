@@ -369,11 +369,6 @@ end
     @test PFP.get_value(line, :control_mode) == "CURRENT"
     @test PFP.get_value(line, :current_transfer_setpoint) ≈ d["transfer_setpoint"] / 1000
     @test PFP.get_value(line, :power_transfer_setpoint) === PFP.ABSENT
-    # Emit-layer scaling is uniform regardless of MDC (dc_branch.jl multiplies `pf` by
-    # sys_mbase either way): 0.8 * 100.0 = 80.0 MW, matching the hand-derived power_demand
-    # above — confirms MDC=2's current-based power_demand survives the full pipeline.
-    @test PFP.get_value(line, :active_power_flow) ≈ d["pf"] * sys_mbase
-    @test PFP.get_value(line, :active_power_flow) ≈ 80.0
 end
 
 @testset "the discriminator fixture's document round-trips through PC and validates" begin

@@ -36,8 +36,6 @@ function _register_bus!(sys::PFP.OpenAPISystem, number::Int, name::AbstractStrin
     PFP.set_value!(bus, :available, true)
     PFP.set_value!(bus, :bustype, "PQ")
     PFP.set_value!(bus, :base_voltage, 100.0, "kV")
-    PFP.set_value!(bus, :angle, 0.0, "rad")
-    PFP.set_value!(bus, :magnitude, 1.0, "pu")
     PFP.set_value!(bus, :voltage_limits, (min = 0.9, max = 1.1), "pu")
     PFP.add_component!(sys, bus)
     return id
@@ -74,8 +72,6 @@ end
         PFP.get_value(line, :angle_limits),
         (min = d["angmin"], max = d["angmax"]),
     )
-    @test PFP.get_value(line, :active_power_flow) == 0.0
-    @test PFP.get_value(line, :reactive_power_flow) == 0.0
 end
 
 @testset "Line: rating is per-unit-on-own-base_power under COMPONENT_BASE" begin
@@ -121,8 +117,6 @@ end
     # bases (base_power == sys_mbase) — the synthetic cases in
     # test_openapi_transformer_discriminators.jl do.
     @test PFP.get_value(circuit, :rating) ≈ d["rate_a"] * pm.data["baseMVA"]
-    @test PFP.get_value(circuit, :active_power_flow) == 0.0
-    @test PFP.get_value(circuit, :reactive_power_flow) == 0.0
     # COD1 = 0 => FIXED selects the tap band and the voltage band; the other three bands
     # stay absent. RMI1/RMA1/VMI1/VMA1 are the schema defaults, present verbatim.
     @test PFP.get_value(circuit, :control_objective) == "FIXED"
@@ -167,7 +161,6 @@ end
     @test PFP.get_value(circuit, :x) == d["br_x"]
     @test PFP.get_value(circuit, :base_power) == d["base_power"]
     @test PFP.get_value(circuit, :rating) ≈ d["rate_a"]
-    @test PFP.get_value(circuit, :active_power_flow) == 0.0
 
     transformer = _two_winding_transformer_for(sys_device, circuit)
     natural_circuit = _transformer_circuit_between(sys_natural, 109, 104)
@@ -203,8 +196,6 @@ end
     @test PFP.get_value(primary, :rating) == PFP.INFINITE_BOUND
     @test PFP.get_value(secondary, :rating) == PFP.INFINITE_BOUND
     @test PFP.get_value(tertiary, :rating) == PFP.INFINITE_BOUND
-    @test PFP.get_value(primary, :active_power_flow) == 0.0
-    @test PFP.get_value(primary, :reactive_power_flow) == 0.0
 
     @test PFP.get_value(primary, :r) == d["r_primary"]
     @test PFP.get_value(primary, :base_power) == d["base_power_12"]
@@ -324,7 +315,6 @@ function _control_test_circuit(d::Dict; power_units = "COMPONENT_BASE")
         tap_key = "tap", angle_key = "shift", control_suffix = 1, available = true,
         r = 0.01, x = 0.05, rating = 100.0, rating_b = nothing, rating_c = nothing,
         base_power = 50.0, base_voltage_primary = 100.0, base_voltage_secondary = 100.0,
-        active_power_flow = 10.0, reactive_power_flow = 5.0,
     )
     PFP.apply_device_base_conversion!(sys)
     return only(PFP.get_components(sys, "TransformerCircuit"))
@@ -340,7 +330,7 @@ _absent_bands(circuit) =
 @testset "TransformerCircuit power-flow target band converts by the circuit's own base under COMPONENT_BASE" begin
     # COD1 = 3 (ACTIVE_POWER_FLOW) selects the angle band, written in radians, and the
     # MW band. The MW band is a power field on the circuit base (50 MVA here, not the
-    # 100 MVA system base), so under COMPONENT_BASE it divides like `active_power_flow`
+    # 100 MVA system base), so under COMPONENT_BASE it divides like `rating`
     # does: 50/50 = 1.0, 150/50 = 3.0. Under the old single polymorphic field this band
     # was never converted; the split is what lets it carry a unit of its own.
     circuit = _control_test_circuit(
@@ -360,8 +350,6 @@ _absent_bands(circuit) =
         :controlled_voltage_limits,
         :controlled_reactive_power_flow_limits,
     )
-    @test PFP.get_value(circuit, :active_power_flow) ≈ 0.2
-    @test PFP.get_value(circuit, :reactive_power_flow) ≈ 0.1
     @test PFP.get_value(circuit, :base_power) == 50.0
 end
 
@@ -517,8 +505,6 @@ end
         @test PFP.get_value(branch, :r) == -0.00798
         @test PFP.get_value(branch, :x) == 0.0501
         @test PFP.get_value(branch, :base_power) == 100.0
-        @test PFP.get_value(branch, :active_power_flow) == 0.0
-        @test PFP.get_value(branch, :reactive_power_flow) == 0.0
         limit = PFP.get_value(branch, :operational_flow_limit)
         if expected_limit == :impedance_derived
             @test limit.from_to_max > 0.0
@@ -623,8 +609,6 @@ end
     @test PFP.get_value(branch, :operational_flow_limit) isa PFP.IC.Absent
     @test PFP.get_value(branch, :r) == -0.02
     @test PFP.get_value(branch, :x) == 0.1
-    @test PFP.get_value(branch, :active_power_flow) == 50.0
-    @test PFP.get_value(branch, :reactive_power_flow) == -10.0
     @test PFP.get_value(branch, :available)
     @test PFP.get_ext(sys, PFP.get_value(branch, :id)) ==
           Dict{String, Any}("LEN" => 3.0, "rate_b" => 150.0)

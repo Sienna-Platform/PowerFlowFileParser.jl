@@ -6,7 +6,7 @@
 # requires, not a workaround.
 #
 # Two quantities need no such rescaling: `vm`/`vmin`/`vmax` are already pu on `base_kv`,
-# which is exactly what `ACBus.magnitude`/`voltage_limits` (`x-unit-base`) want, and `va`
+# which is exactly what `ACBus.voltage_limits` (`x-unit-base`) wants, and `va`
 # is already radians — PowerFlowFileParser converts PSS/E degrees to radians while
 # parsing (`src/pm_io/data.jl`), so no conversion runs here either. `base_kv` itself is
 # a natural quantity PowerModels never rebases.
@@ -231,6 +231,11 @@ function _regulates_voltage(gen::Dict)
     return !(Int(get(gen, "m_control_mode", 0)) in _NON_REGULATING_MACHINE_MODES)
 end
 
+function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
+    return Bool(gen["gen_status"]) && get(bus_types, Int(gen["gen_bus"]), 1) in (2, 3) &&
+           _regulates_voltage(gen)
+end
+
 """
 `ACBus.voltage_setpoint` by bus number: the target of every in-service device that regulates
 the bus, at the bus or from a remote terminal. The schema removed the device-level setpoints
@@ -256,8 +261,7 @@ function _bus_voltage_setpoints(data::Dict)
         Dict{Int, Int}(Int(d["bus_i"]) => Int(d["bus_type"]) for d in values(data["bus"]))
     for (_, d) in _sorted_pm_entries(get(data, "gen", Dict{String, Any}()))
         gen_bus = Int(d["gen_bus"])
-        if !Bool(d["gen_status"]) || !(get(bus_types, gen_bus, 1) in (2, 3)) ||
-           !_regulates_voltage(d)
+        if !_gen_regulates_voltage(bus_types, d)
             continue
         end
         target = _setpoint_bus(
@@ -339,8 +343,6 @@ function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs.
         set_value!(bus, :area, area_id)
         set_value!(bus, :load_zone, zone_id)
         set_value!(bus, :base_voltage, d["base_kv"], "kV")
-        set_value!(bus, :angle, d["va"], "rad")
-        set_value!(bus, :magnitude, d["vm"], "pu")
         if haskey(voltage_setpoints, number)
             set_value!(bus, :voltage_setpoint, voltage_setpoints[number], "pu")
         else

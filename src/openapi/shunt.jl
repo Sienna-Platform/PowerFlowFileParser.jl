@@ -109,11 +109,11 @@ voltage modes, written to `voltage_limits` in pu, and under the reactive and
 remote-admittance modes a fraction of the regulated device's reactive range, written to
 `reactive_power_range_limits` as a dimensionless band. Under `FIXED`/`UNDEFINED` the columns
 are inert and no band is written. Neither band is inside `_make_per_unit!`'s admittance
-rescale, so no `base_power` factor applies, unlike `solved_admittance` and `y_increase`.
+rescale, so no `base_power` factor applies, unlike `admittance_setting` and `y_increase`.
 
 The schema dropped `SwitchedAdmittance`'s own fixed `Y` field (the total admittance is now
-`number_engaged` * `y_increase`, unless `solved_admittance` overrides it): `d["bs"]`
-(PSS/E BINIT, the solved-case total) now lands on `solved_admittance` instead, and
+`number_engaged` * `y_increase`, unless `admittance_setting` overrides it): `d["bs"]`
+(PSS/E BINIT, the as-set total) now lands on `admittance_setting` instead, and
 `d["gs"]` (always `0.0` for a switched shunt) has no remaining target. `initial_status`
 (already per-block Vector{Int} from `psse.jl`) is `number_engaged` now, not a bare status
 flag.
@@ -151,16 +151,12 @@ function make_switched_admittance!(
     if haskey(d, "number_engaged")
         set_value!(component, :number_engaged, d["number_engaged"])
     end
-    # PSS/E BINIT. Always present in a SWITCHED SHUNT record (pti.jl defaults it to 0.0), so
-    # a parsed switched shunt always carries a solved admittance and downstream reads it
-    # rather than summing blocks -- which is what PSS/E itself does with the value.
+    # PSS/E BINIT is the as-set admittance, which the schema stores as `admittance_setting`.
     if haskey(d, "solved_admittance")
-        set_value!(
-            component,
-            :solved_admittance,
-            d["solved_admittance"] * base_power,
-            "MVAr",
-        )
+        set_value!(component, :admittance_setting, d["solved_admittance"] * base_power,
+            "MVAr")
+    else
+        set_value!(component, :admittance_setting, nothing, "MVAr")
     end
     add_component!(sys, component)
     set_component_ext!(sys, component, get(d, "ext", Dict{String, Any}()))
@@ -207,8 +203,6 @@ function make_facts!(
     set_value!(component, :base_power, get_base_power(sys), "MVA")
     set_value!(component, :control_mode, control_mode)
     set_value!(component, :max_shunt_current, d["max_shunt_current"], "MVA")
-    set_value!(component, :reactive_power_required, get(d, "reactive_power_required", 0.0),
-        "1")
     _set_nullable!(
         component,
         :remote_regulated_bus,
