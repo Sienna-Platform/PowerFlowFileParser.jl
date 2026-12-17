@@ -201,7 +201,7 @@ end
         dir = mktempdir()
         PFP.write_power_flow_case(dir, path)
         doc = IS.get_document(_reader(dir))
-        @test doc.producer.package == "PowerFlowFileParser"
+        @test IS.get_package(IS.get_producer(doc)) == "PowerFlowFileParser"
     end
 end
 
