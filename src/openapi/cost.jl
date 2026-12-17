@@ -1,11 +1,11 @@
 # PowerModels' PIECEWISE_LINEAR / POLYNOMIAL cost
 # models already describe a $/hr curve directly (MATPOWER Table B-4), so unlike PTDP's
 # table-driven cost.jl there is no fuel-price/heat-rate separation here: a MATPOWER-shaped
-# generator cost becomes a `CostCurve`, never a `FuelCurve`.
+# generator cost becomes a `CostCurve`, never an `EnergyInputCurve`.
 #
 # The schema also gained a level of oneOf wrapping since this file was last written:
 # `ThermalGenerationCost`/`HydroGenerationCost.variable_operation_cost` is now
-# `ProductionVariableCostCurve` (`Union{CostCurve, FuelCurve}`), and
+# `ProductionVariableCostCurve` (`Union{CostCurve, EnergyInputCurve}`), and
 # `ThermalGenerationCost`/`StorageCost.start_up` is now `ThermalGenerationCostStartUp`/
 # `StorageCostStartUp` (`Union{Float64, StartUpStages}`/`Union{Float64,
 # StorageCostStartUp2}`) — both plain one-field oneOf wrappers with an auto-generated
@@ -15,12 +15,12 @@
 # `RenewableGenerationCost`/`LoadCost.variable_operation_cost` stayed plain `CostCurve` —
 # not every owner picked up the wrapper, so check each type rather than assuming.
 # `CostCurve` itself also gained a `variable_cost_type` discriminator ("COST"), the
-# `ProductionVariableCostCurve` counterpart to `FuelCurve`'s own "FUEL".
+# `ProductionVariableCostCurve` counterpart to `EnergyInputCurve`'s own discriminator.
 
-"""The schema's declared `vom_cost` default for `CostCurve`/`FuelCurve`: a zero
+"""The schema's declared `vom_cost` default for `CostCurve`/`EnergyInputCurve`: a zero
 linear input-output curve (Core/common.json defs.CostCurve.properties.vom_cost.default).
 `vom_cost` is schema-`required`, so every emitted curve must carry it explicitly —
-the generated `CostCurve`/`FuelCurve` constructors default it to `nothing`."""
+the generated `CostCurve`/`EnergyInputCurve` constructors default it to `nothing`."""
 function _zero_vom_cost()
     return PC.InputOutputCurve(;
         curve_type = "INPUT_OUTPUT",

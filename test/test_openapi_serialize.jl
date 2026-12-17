@@ -77,7 +77,7 @@ end
     bus = only(doc["components"]["ACBus"])
     @test haskey(bus, "name")
     @test bus["number"] == 101
-    @test !haskey(bus, "angle")
+    @test !haskey(bus, "voltage_setpoint")
     @test !haskey(bus, "voltage_limits")
 end
 
@@ -97,7 +97,6 @@ end
     @test parsed["components"]["Area"][1]["base_power"] == 100.0
     @test parsed["components"]["ACBus"][1]["name"] == "Abel"
     @test parsed["components"]["ACBus"][1]["base_voltage"] == 138.0
-    @test !haskey(parsed["components"]["ACBus"][1], "angle")
 end
 
 @testset "to_json refuses to overwrite without force" begin

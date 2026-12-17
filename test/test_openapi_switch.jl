@@ -27,8 +27,6 @@
     @test switch_d["rating_c"] == 0.0
     @test PFP.get_value(switch, :rating_b) === PFP.ABSENT
     @test PFP.get_value(switch, :rating_c) === PFP.ABSENT
-    @test PFP.get_value(switch, :active_power_flow) == 0.0
-    @test PFP.get_value(switch, :reactive_power_flow) == 0.0
     @test PFP.get_value(switch, :base_power) == 100.0  # sys_mbase
     # OpenAPI.jl 1.x dropped the mutable-model runtime that used to auto-populate an
     # unset field from the JSON schema's own `default`; a `@kwdef` struct's field default

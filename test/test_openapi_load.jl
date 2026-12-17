@@ -83,13 +83,13 @@ end
         load_name = strip(join(load["source_id"]))
         component = dgen_by_name[string(load_name, "_dgen")]
         base_power = PFP.get_base_power(sys)
-        @test PFP.get_value(component, :active_power) ≈ dgen["pg"] * base_power
-        @test PFP.get_value(component, :reactive_power) ≈ dgen["qg"] * base_power
+        @test PFP.get_value(component, :active_power_setpoint) ≈ dgen["pg"] * base_power
+        @test PFP.get_value(component, :reactive_power_setpoint) ≈ dgen["qg"] * base_power
         @test PFP.get_value(component, :rating) ≈
               hypot(dgen["pg"], dgen["qg"]) * base_power
         @test PFP.get_value(component, :available) == Bool(dgen["status"])
         @test PFP.get_value(component, :prime_mover_type) == "OT"
-        @test PFP.get_value(component, :power_factor) == 1.0
+        @test PFP.isnothing(PFP.get_value(component, :power_factor_setpoint))
     end
 end
 

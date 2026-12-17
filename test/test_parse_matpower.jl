@@ -140,12 +140,16 @@ end
         end
         @test [b["pf"], b["qf"], b["pt"], b["qt"]] ≈ expected ./ 50.0
     end
-    # The document's Line flows are the values at each Line's own from end.
-    sys = PFP.build_openapi_system(PFP.PowerModelsData(path))
+    # The recorded Line flows are the values at each Line's own from end.
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(path))
     from_bus = only(unique(b["f_bus"] for b in pair))
+    active = PFP.get_datasets(rec)[("PowerFlowBranchActivePowerFromTo", "Line")]
     line_flows = Set(
-        round(PFP.get_value(l, :active_power_flow); digits = 6) for
-        l in PFP.get_components(sys, "Line") if _line_connects_1_2(sys, l)
+        round(v * 50.0; digits = 6) for (id, v) in zip(active.ids, active.values) if
+        _line_connects_1_2(
+            sys,
+            only(l for l in PFP.get_components(sys, "Line") if PFP.get_value(l, :id) == id),
+        )
     )
     if from_bus == 1
         @test line_flows == Set([25.0, 15.5])
