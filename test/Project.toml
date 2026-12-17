@@ -14,9 +14,9 @@ PowerOutputSchemas = "7500e09f-30c4-43c4-8caa-f20255187fa3"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 [sources]
 PowerFlowFileParser = {path = ".."}
-PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl.git", rev = "psy6", subdir = "PowerOutputSchemas.jl"}
+PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl.git", rev = "mb/generic-outputs-schema", subdir = "PowerOutputSchemas.jl"}
 # Branch pin until the psy6-line InfrastructureSystems is registered.
-InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "jd/openapi-0.6.0"}
+InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "IS4"}
 
 [compat]
 julia = "^1.6"
