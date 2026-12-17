@@ -43,11 +43,11 @@ end
 
 @testset "Unsupported PSSE version errors clearly" begin
     @test_throws IS.DataFormatError PowerModelsData(
-        joinpath(@__DIR__, "fixtures", "v31_header.raw"),
+        joinpath(@__DIR__, "fixtures", "v28_header.raw"),
     )
     # a @! column comment does not make a file v35; REV still decides
     with_marker =
-        "@!IC,SBASE,REV\n" * read(joinpath(@__DIR__, "fixtures", "v31_header.raw"), String)
+        "@!IC,SBASE,REV\n" * read(joinpath(@__DIR__, "fixtures", "v28_header.raw"), String)
     @test_throws IS.DataFormatError PowerFlowFileParser._parse_pti_data(
         IOBuffer(with_marker),
     )
