@@ -39,8 +39,7 @@ end
     sys = PFP.build_openapi_system(fourteen_bus_pm_data())
     data = fourteen_bus_pm_data().data
     sys_mbase = PFP.get_base_power(sys)
-    bus_types =
-        Dict{Int, Int}(Int(b["bus_i"]) => Int(b["bus_type"]) for b in values(data["bus"]))
+    regulating_buses = (101, 108, 110)
     for gen in PFP.get_components(sys, "ThermalStandard")
         d = only(
             v for v in values(data["gen"]) if
@@ -50,7 +49,7 @@ end
         base_conversion = sys_mbase / mbase
         @test PFP.get_value(gen, :active_power_setpoint) ≈
               d["pg"] * base_conversion * mbase
-        if PFP._gen_regulates_voltage(bus_types, d)
+        if d["gen_bus"] in regulating_buses
             @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
         else
             @test PFP.get_value(gen, :reactive_power_setpoint) ≈
@@ -73,6 +72,26 @@ end
         bus = _bus_component(sys, d["gen_bus"])
         @test PFP.get_value(gen, :bus) == PFP.get_value(bus, :id)
     end
+end
+
+@testset "14-bus reactive setpoints: offline and WMOD 2 generators keep QG, regulating ones drop it" begin
+    pm = fourteen_bus_pm_data()
+    gens = values(pm.data["gen"])
+    offline = only(g for g in gens if g["gen_bus"] == 110)
+    wmod2 = only(g for g in gens if g["gen_bus"] == 108)
+    offline["gen_status"] = 0
+    wmod2["m_control_mode"] = 2
+    sys = PFP.build_openapi_system(pm)
+    setpoint(bus) = PFP.get_value(
+        only(
+            g for g in PFP.get_components(sys, "ThermalStandard") if
+            PFP.get_value(g, :bus) == PFP.get_value(_bus_component(sys, bus), :id)
+        ),
+        :reactive_power_setpoint,
+    )
+    @test setpoint(110) ≈ 2708.623
+    @test setpoint(108) ≈ -4.997
+    @test setpoint(111) ≈ 784.759
 end
 
 @testset "a voltage-regulating generator carries no reactive power setpoint" begin

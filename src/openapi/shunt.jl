@@ -112,11 +112,12 @@ are inert and no band is written. Neither band is inside `_make_per_unit!`'s adm
 rescale, so no `base_power` factor applies, unlike `admittance_setting` and `y_increase`.
 
 The schema dropped `SwitchedAdmittance`'s own fixed `Y` field (the total admittance is now
-`number_engaged` * `y_increase`, unless `admittance_setting` overrides it): `d["bs"]`
-(PSS/E BINIT, the as-set total) now lands on `admittance_setting` instead, and
-`d["gs"]` (always `0.0` for a switched shunt) has no remaining target. `initial_status`
-(already per-block Vector{Int} from `psse.jl`) is `number_engaged` now, not a bare status
-flag.
+`number_engaged` * `y_increase`, unless `admittance_setting` overrides it): `d["gs"]`
+(always `0.0` for a switched shunt) has no remaining target, and `d["bs"]` is not read.
+PSS/E BINIT reaches `admittance_setting` only through `d["solved_admittance"]`, which the
+PSS/E reader sets when `_binit_is_authoritative` holds. Otherwise `admittance_setting` is
+`nothing`. `initial_status` (already per-block Vector{Int} from `psse.jl`) is
+`number_engaged` now, not a bare status flag.
 """
 function make_switched_admittance!(
     sys::OpenAPISystem,
@@ -151,7 +152,7 @@ function make_switched_admittance!(
     if haskey(d, "number_engaged")
         set_value!(component, :number_engaged, d["number_engaged"])
     end
-    # PSS/E BINIT is the as-set admittance, which the schema stores as `admittance_setting`.
+    # `solved_admittance` is PSS/E BINIT. The reader sets it only when `_binit_is_authoritative`.
     if haskey(d, "solved_admittance")
         set_value!(component, :admittance_setting, d["solved_admittance"] * base_power,
             "MVAr")

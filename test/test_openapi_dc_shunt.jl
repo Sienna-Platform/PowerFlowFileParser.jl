@@ -513,3 +513,15 @@ end
     PFP.set_value!(vsc, :power_factor_setpoint_to, 0.95, "1")
     @test PFP.get_value(vsc, :power_factor_setpoint_to) == 0.95
 end
+
+@testset "SwitchedAdmittance: an unsolved v35 shunt with BINIT as a starting value has no admittance_setting" begin
+    pm = PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_switched_shunt.raw"))
+    sys = PFP.build_openapi_system(pm)
+    shunt = only(
+        s for s in PFP.get_components(sys, "SwitchedAdmittance") if
+        PFP.get_value(s, :bus) == PFP.get_bus_id(PFP.get_registry(sys), 2) &&
+        PFP.get_value(s, :control_mode) == "DISCRETE_VOLTAGE"
+    )
+    @test isnothing(PFP.get_value(shunt, :admittance_setting))
+    @test PFP.get_value(shunt, :number_engaged) == [3, 0]
+end
