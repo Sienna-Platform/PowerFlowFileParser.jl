@@ -231,6 +231,12 @@ function _regulates_voltage(gen::Dict)
     return !(Int(get(gen, "m_control_mode", 0)) in _NON_REGULATING_MACHINE_MODES)
 end
 
+function _bus_types(data::Dict)
+    return Dict{Int, Int}(
+        Int(d["bus_i"]) => Int(d["bus_type"]) for d in values(data["bus"])
+    )
+end
+
 function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
     return Bool(gen["gen_status"]) && get(bus_types, Int(gen["gen_bus"]), 1) in (2, 3) &&
            _regulates_voltage(gen)
@@ -257,8 +263,7 @@ the component builders do.
 """
 function _bus_voltage_setpoints(data::Dict)
     setpoints = Dict{Int, Float64}()
-    bus_types =
-        Dict{Int, Int}(Int(d["bus_i"]) => Int(d["bus_type"]) for d in values(data["bus"]))
+    bus_types = _bus_types(data)
     for (_, d) in _sorted_pm_entries(get(data, "gen", Dict{String, Any}()))
         gen_bus = Int(d["gen_bus"])
         if !_gen_regulates_voltage(bus_types, d)

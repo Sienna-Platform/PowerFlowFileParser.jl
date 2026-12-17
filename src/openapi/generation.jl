@@ -700,8 +700,7 @@ function read_generation!(sys::OpenAPISystem, data::Dict; kwargs...)
     records = get(kwargs, :dyr, DynamicRecords())
     used = Set{Tuple{Int, String}}()
     frequency = _dynamics_frequency(data, records)
-    bus_types =
-        Dict{Int, Int}(Int(d["bus_i"]) => Int(d["bus_type"]) for d in values(data["bus"]))
+    bus_types = _bus_types(data)
 
     for (gen_key, gen_entry) in _sorted_pm_entries(data["gen"])
         pm_gen = merge(gen_entry,

@@ -16,7 +16,7 @@
 # A field converts when, mechanically:
 #   - it declares a unit (`IC.has_declared_unit`);
 #   - that unit is not relative to a sibling field (`!IC.has_unit_base` — e.g.
-#     `ACBus.magnitude` is already pu on `base_voltage` regardless of document unit
+#     `ACBus.voltage_limits` is already pu on `base_voltage` regardless of document unit
 #     system, so it is untouched here);
 #   - its unit is fixed (`IC.unit_discriminator` is `nothing`) — see the next section for
 #     what happens when it is not;
