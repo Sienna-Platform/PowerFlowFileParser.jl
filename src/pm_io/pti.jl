@@ -353,7 +353,7 @@ const _transformer_dtypes = [
     ("VECGRP", String),
 ]
 
-const _transformer_dtypes_v35 = _transformer_dtypes
+const _transformer_dtypes_v35 = [_transformer_dtypes; ("ZCOD", Int64)]
 
 const _transformer_dtypes_v30 = _transformer_dtypes[1:20]
 
@@ -1390,6 +1390,7 @@ const _default_transformer_v35 = merge(
         "NOD1" => 0,
         "NOD2" => 0,
         "NOD3" => 0,
+        "ZCOD" => 0,
     ),
 )
 

@@ -138,6 +138,20 @@ function _import_remaining_comps!(data_out::Dict, data_in::Dict; exclude = [])
     end
 end
 
+# PSS/E bookkeeping on transformer record 1 that no Sienna model reads, kept so the PSS/E
+# exporter writes it back. A version that lacks a field (VECGRP in v30, ZCOD before v35)
+# leaves it out, and the exporter writes the PSS/E default.
+const TRANSFORMER_PSSE_METADATA_KEYS = ("NMETR", "VECGRP", "ZCOD")
+
+function _import_transformer_psse_metadata!(ext::Dict{String, Any}, transformer::Dict)
+    for key in TRANSFORMER_PSSE_METADATA_KEYS
+        if haskey(transformer, key)
+            ext[key] = transformer[key]
+        end
+    end
+    return
+end
+
 "Imports remaining keys from a source component into detestation component, excluding keys in `exclude`"
 function _import_remaining_keys!(comp_dest::Dict, comp_src::Dict; exclude = [])
     for (k, v) in comp_src
@@ -1380,6 +1394,7 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "MAG1" => transformer["MAG1"],
                     "MAG2" => transformer["MAG2"],
                 )
+                _import_transformer_psse_metadata!(sub_data["ext"], transformer)
 
                 if pm_data["source_version"] ∈ PSSE_LEGACY_RATING_VERSIONS
                     sub_data["rate_a"] = pop!(transformer, "RATA1")
@@ -1845,6 +1860,7 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "NOMV2" => transformer["NOMV2"],
                     "NOMV3" => transformer["NOMV3"],
                 )
+                _import_transformer_psse_metadata!(sub_data["ext"], transformer)
 
                 for prefix in TRANSFORMER3W_PARAMETER_NAMES
                     for i in 1:length(WINDING_NAMES)
