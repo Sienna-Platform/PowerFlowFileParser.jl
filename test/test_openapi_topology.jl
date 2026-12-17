@@ -228,7 +228,7 @@ end
     data = fourteen_bus_pm_data().data
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     reg = PFP.get_registry(sys)
     from_id = PFP.get_bus_id(reg, 101)
     to_id = PFP.get_bus_id(reg, 102)

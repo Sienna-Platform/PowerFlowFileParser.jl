@@ -334,7 +334,7 @@ end
     data = _two_area_pm_data(; area_to = 3)
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     Test.@test_logs (:warn, r"undefined area") PFP.read_area_interchanges!(sys, data)
     @test isempty(PFP.get_components(sys, "AreaInterchange"))
 end
@@ -344,7 +344,7 @@ end
     data["source_type"] = "matpower"
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     PFP.read_area_interchanges!(sys, data)
     @test isempty(PFP.get_components(sys, "AreaInterchange"))
 end
@@ -396,7 +396,7 @@ end
     )
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     reg = PFP.get_registry(sys)
     from_id = PFP.get_bus_id(reg, 1)
     to_id = PFP.get_bus_id(reg, 2)
@@ -456,7 +456,7 @@ end
     )
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     reg = PFP.get_registry(sys)
     from_id = PFP.get_bus_id(reg, 1)
     to_id = PFP.get_bus_id(reg, 2)

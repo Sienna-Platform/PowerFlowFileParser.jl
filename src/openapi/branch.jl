@@ -336,6 +336,7 @@ Line schema); they are never multiplied by `base_power`. `rating`/`rating_b`/`ra
 `sys_mbase` (`Line.base_power` is the system base)."""
 function make_line!(
     sys::OpenAPISystem,
+    rec::RecordedOutputs,
     reg::IdRegistry,
     name::AbstractString,
     d::Dict,
@@ -349,7 +350,8 @@ function make_line!(
     arc_id = add_arc!(sys, from_id, to_id)
 
     line = stage(PO.Line)
-    set_value!(line, :id, register!(reg, "Line", name))
+    line_id = register!(reg, "Line", name)
+    set_value!(line, :id, line_id)
     set_value!(line, :name, name)
     set_value!(line, :available, available)
     set_value!(line, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
@@ -367,6 +369,7 @@ function make_line!(
     set_value!(line, :angle_limits, (min = d["angmin"], max = d["angmax"]), "rad")
     add_component!(sys, line)
     set_component_ext!(sys, line, get(d, "ext", Dict{String, Any}()))
+    _record_branch_flows!(rec, "Line", line_id, name, d)
     return
 end
 
@@ -376,6 +379,7 @@ real PSS/E data shape (a modeled switching device recorded as a zero-r/x branch)
 of the four named bug-compatible sites."""
 function make_switch_from_zero_impedance_branch!(
     sys::OpenAPISystem,
+    rec::RecordedOutputs,
     reg::IdRegistry,
     name::AbstractString,
     d::Dict,
@@ -395,7 +399,8 @@ function make_switch_from_zero_impedance_branch!(
     @warn "Branch $name has zero impedance and available = $available; converting to a DiscreteControlledACBranch of type SWITCH with available = $available and branch_status = $status"
 
     component = stage(PO.DiscreteControlledACBranch)
-    set_value!(component, :id, register!(reg, "DiscreteControlledACBranch", name))
+    component_id = register!(reg, "DiscreteControlledACBranch", name)
+    set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :available, available)
     set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
@@ -412,6 +417,7 @@ function make_switch_from_zero_impedance_branch!(
     set_value!(component, :discrete_branch_type, "SWITCH")
     set_value!(component, :branch_status, status)
     add_component!(sys, component)
+    _record_branch_flows!(rec, "DiscreteControlledACBranch", component_id, name, d)
     return
 end
 
@@ -419,6 +425,7 @@ end
 R = 0 and X < 0 as a series capacitor. Only a record without line charging gets here."""
 function make_series_compensator!(
     sys::OpenAPISystem,
+    rec::RecordedOutputs,
     reg::IdRegistry,
     name::AbstractString,
     d::Dict,
@@ -432,11 +439,13 @@ function make_series_compensator!(
     rating = (rating = _get_rating(name, d, "rate_a") * sys_mbase,
         rating_b = _natural_value(_get_rating(name, d, "rate_b"), sys_mbase),
         rating_c = _natural_value(_get_rating(name, d, "rate_c"), sys_mbase))
-    _add_series_compensator!(sys, reg, name, available, add_arc!(sys, from_id, to_id),
-        (r = d["br_r"], x = d["br_x"]), false, rating, sys_mbase;
+    component_id = _add_series_compensator!(sys, reg, name, available,
+        add_arc!(sys, from_id, to_id), (r = d["br_r"], x = d["br_x"]), false, rating,
+        sys_mbase;
         active_power_flow = get(d, "pf", 0.0) * sys_mbase,
         reactive_power_flow = get(d, "qf", 0.0) * sys_mbase,
         ext = get(d, "ext", Dict{String, Any}()))
+    _record_branch_flows!(rec, "SeriesCompensator", component_id, name, d)
     return
 end
 
@@ -457,7 +466,8 @@ function _add_series_compensator!(
     ext = Dict{String, Any}(),
 )
     component = stage(PO.SeriesCompensator)
-    set_value!(component, :id, register!(reg, "SeriesCompensator", name))
+    component_id = register!(reg, "SeriesCompensator", name)
+    set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :available, available)
     set_value!(component, :active_power_flow, active_power_flow, "MW")
@@ -473,7 +483,7 @@ function _add_series_compensator!(
     set_value!(component, :base_power, sys_mbase, "MVA")
     add_component!(sys, component)
     set_component_ext!(sys, component, ext)
-    return
+    return component_id
 end
 
 # A bounded `rate_a` (system-base pu) becomes a symmetric natural-unit flow limit; an
@@ -538,6 +548,7 @@ limits are dropped.
 """
 function make_generic_arc_impedance!(
     sys::OpenAPISystem,
+    rec::RecordedOutputs,
     reg::IdRegistry,
     name::AbstractString,
     d::Dict,
@@ -551,7 +562,8 @@ function make_generic_arc_impedance!(
     arc_id = add_arc!(sys, from_id, to_id)
 
     component = stage(PO.GenericArcImpedance)
-    set_value!(component, :id, register!(reg, "GenericArcImpedance", name))
+    component_id = register!(reg, "GenericArcImpedance", name)
+    set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :available, available)
     set_value!(component, :active_power_flow, get(d, "pf", 0.0) * sys_mbase, "MW")
@@ -564,6 +576,7 @@ function make_generic_arc_impedance!(
     set_value!(component, :base_power, sys_mbase, "MVA")
     add_component!(sys, component)
     set_component_ext!(sys, component, _generic_arc_ext(name, d, sys_mbase))
+    _record_branch_flows!(rec, "GenericArcImpedance", component_id, name, d)
 
     shunts = filter(
         !isnothing,
@@ -638,6 +651,7 @@ end
 for MATPOWER, where `base_power == sys_mbase` unconditionally)."""
 function make_transformer_2w!(
     sys::OpenAPISystem,
+    rec::RecordedOutputs,
     reg::IdRegistry,
     name::AbstractString,
     d::Dict,
@@ -669,13 +683,15 @@ function make_transformer_2w!(
     )
 
     component = stage(PO.TwoWindingTransformer)
-    set_value!(component, :id, register!(reg, "TwoWindingTransformer", name))
+    component_id = register!(reg, "TwoWindingTransformer", name)
+    set_value!(component, :id, component_id)
     set_value!(component, :name, name)
     set_value!(component, :circuit, circuit_id)
     set_value!(component, :admittance_units, "COMPONENT_BASE")
     set_value!(component, :magnetizing_shunt, (real = d["g_fr"], imag = d["b_fr"]), "pu")
     add_component!(sys, component)
     set_component_ext!(sys, component, get(d, "ext", Dict{String, Any}()))
+    _record_branch_flows!(rec, "TwoWindingTransformer", component_id, name, d)
     return
 end
 
@@ -771,7 +787,7 @@ carries both untransformed lines and 2W transformers — PowerModels represents 
 impedance, R = 0 with X < 0, or the `"transformer"` flag (PSS/E). A non-transformer row
 with R < 0 is a `GenericArcImpedance` for either source.
 """
-function read_branches!(sys::OpenAPISystem, data::Dict; kwargs...)
+function read_branches!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs...)
     if !haskey(data, "branch")
         return
     end
@@ -804,19 +820,20 @@ function read_branches!(sys::OpenAPISystem, data::Dict; kwargs...)
                 ),
             )
         elseif branch_type == :switch
-            make_switch_from_zero_impedance_branch!(sys, reg, name, d, from_id, to_id,
+            make_switch_from_zero_impedance_branch!(sys, rec, reg, name, d, from_id, to_id,
                 from_isolated, to_isolated, sys_mbase)
         elseif branch_type == :series_compensator
-            make_series_compensator!(sys, reg, name, d, from_id, to_id, from_isolated,
+            make_series_compensator!(sys, rec, reg, name, d, from_id, to_id, from_isolated,
                 to_isolated, sys_mbase)
         elseif branch_type == :generic_arc_impedance
-            make_generic_arc_impedance!(sys, reg, name, d, from_id, to_id, from_isolated,
+            make_generic_arc_impedance!(sys, rec, reg, name, d, from_id, to_id,
+                from_isolated,
                 to_isolated, sys_mbase)
         elseif branch_type == :transformer
-            make_transformer_2w!(sys, reg, name, d, from_id, to_id, from_isolated,
+            make_transformer_2w!(sys, rec, reg, name, d, from_id, to_id, from_isolated,
                 to_isolated, sys_mbase)
         elseif branch_type == :line
-            make_line!(sys, reg, name, d, from_id, to_id, from_isolated, to_isolated,
+            make_line!(sys, rec, reg, name, d, from_id, to_id, from_isolated, to_isolated,
                 sys_mbase)
         else
             throw(IS.DataFormatError("unsupported branch type $branch_type for $name"))

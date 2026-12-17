@@ -58,7 +58,7 @@ function _zero_cost_curve()
 end
 
 """
-Piecewise-linear cost from the pm dict's alternating (x, \$/h) pairs (cost model `1`), with
+Piecewise-linear cost from the pm dict's alternating (x, \\\$/h) pairs (cost model `1`), with
 x per-unit on `sys_mbase` (`_make_per_unit!`); the points are emitted in MW.
 
 Ported from PSCB's PIECEWISE_LINEAR branch: the fixed cost is the y-intercept of the
@@ -82,7 +82,7 @@ end
 Polynomial cost from MATPOWER's coefficients, highest degree first (cost model `2`).
 
 `_make_per_unit!` multiplied the degree-`i` coefficient by `sys_mbase^i`; dividing it back
-gives \$/h against MW.
+gives \\\$/h against MW.
 Only linear and quadratic polynomials are supported; anything higher throws, matching
 PSCB.
 """
@@ -115,7 +115,7 @@ Thermal generation cost from a MATPOWER-shaped `pm_gen`'s `"model"`/`"cost"` fie
 
 Model `1` is PIECEWISE_LINEAR, `2` is POLYNOMIAL (MATPOWER manual Table B-4). A generator
 carrying neither key gets a zero cost curve, matching PSCB's own fallback (and its
-warning). Every cost curve is in natural units: MW on x, \$/h on y.
+warning). Every cost curve is in natural units: MW on x, \\\$/h on y.
 """
 function make_thermal_cost(gen_name::AbstractString, pm_gen::Dict, sys_mbase::Float64)
     if !haskey(pm_gen, "model")

@@ -8,6 +8,7 @@ using PowerFlowFileParser
 const PFP = PowerFlowFileParser
 import JSON
 import OpenAPI
+import PowerOutputSchemas
 
 import Aqua
 Aqua.test_unbound_args(PowerFlowFileParser)

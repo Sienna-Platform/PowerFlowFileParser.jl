@@ -125,7 +125,7 @@ end
     )
     sys = PFP.OpenAPISystem(100.0)
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs("matpower"), data)
     PFP.read_attributes!(sys, data)
     @test isempty(PFP.get_supplemental_attributes(sys, "ImpedanceCorrectionData"))
 end

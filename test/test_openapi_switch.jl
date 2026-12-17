@@ -61,7 +61,7 @@ end
     )
     sys = PFP.OpenAPISystem(100.0)
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs("matpower"), data)
     PFP.read_switch_breaker!(sys, data)
     @test isempty(PFP.get_components(sys, "DiscreteControlledACBranch"))
 end
@@ -87,7 +87,7 @@ end
 
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     PFP.read_switch_breaker!(sys, data)
     gc = only(
         c for c in PFP.get_components(sys, "DiscreteControlledACBranch") if
@@ -116,7 +116,7 @@ end
 
     sys = PFP.OpenAPISystem(Float64(data["baseMVA"]))
     PFP.read_loadzones!(sys, data)
-    PFP.read_bus!(sys, data)
+    PFP.read_bus!(sys, PFP.RecordedOutputs(data["source_type"]), data)
     PFP.read_switch_breaker!(sys, data)
     switch = only(
         c for c in PFP.get_components(sys, "DiscreteControlledACBranch") if
@@ -196,7 +196,7 @@ end
         sys = PFP.OpenAPISystem(50.0)
         data["switch"] = Dict{String, Any}("1" => switch_d(rating))
         PFP.read_loadzones!(sys, data)
-        PFP.read_bus!(sys, data)
+        PFP.read_bus!(sys, PFP.RecordedOutputs("matpower"), data)
         PFP.read_switch_breaker!(sys, data)
         switch = only(PFP.get_components(sys, "DiscreteControlledACBranch"))
         @test PFP.get_value(switch, :rating) == expected[1]

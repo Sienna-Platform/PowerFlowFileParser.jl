@@ -1288,6 +1288,16 @@ function correct_branch_directions!(data::Dict{String, <:Any})
             branch["shift"] = -branch_orginal["shift"]
             branch["angmin"] = -branch_orginal["angmax"]
             branch["angmax"] = -branch_orginal["angmin"]
+            for (from_key, to_key) in (("pf", "pt"), ("qf", "qt"))
+                delete!(branch, from_key)
+                delete!(branch, to_key)
+                if haskey(branch_orginal, to_key)
+                    branch[from_key] = branch_orginal[to_key]
+                end
+                if haskey(branch_orginal, from_key)
+                    branch[to_key] = branch_orginal[from_key]
+                end
+            end
 
             push!(modified, branch["index"])
         else
