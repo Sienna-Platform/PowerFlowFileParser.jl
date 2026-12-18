@@ -197,6 +197,41 @@ function _check_coverage(sys::OpenAPISystem, rec::RecordedOutputs)
             )
         end
     end
+    _check_subset_entries_agree(rec)
+    return
+end
+
+"""
+Throw an `ArgumentError` naming the component type and the ids that differ unless, for each
+component type, the entries of [`SUBSET_AXIS_ENTRIES`](@ref) list the same components.
+"""
+function _check_subset_entries_agree(rec::RecordedOutputs)
+    ids_by_type = Dict{String, Dict{String, Set{Int}}}()
+    for ((entry, type), dataset) in get_datasets(rec)
+        if haskey(SUBSET_AXIS_ENTRIES, entry)
+            by_entry = get!(ids_by_type, type) do
+                Dict{String, Set{Int}}()
+            end
+            by_entry[entry] = Set(dataset.ids)
+        end
+    end
+    entries = sort!(collect(keys(SUBSET_AXIS_ENTRIES)))
+    for type in sort!(collect(keys(ids_by_type)))
+        by_entry = ids_by_type[type]
+        reference = get(by_entry, first(entries), Set{Int}())
+        for entry in entries[2:end]
+            other = get(by_entry, entry, Set{Int}())
+            if other != reference
+                differing = sort!(collect(symdiff(reference, other)))
+                throw(
+                    ArgumentError(
+                        "$(first(entries)) and $entry on $type list different " *
+                        "components; ids that differ: $(join(differing, ", "))",
+                    ),
+                )
+            end
+        end
+    end
     return
 end
 
@@ -204,8 +239,9 @@ end
 Write the operating point recorded in `rec` as an outputs artifact in `dir`, with the
 input document of `sys` as its system bundle. One `power_flow` model holds one time step
 of each recorded entry. Throws an `ArgumentError`, before writing anything, when an entry
-does not cover every component of its type (the generator entries list the devices the
-recorder selected, once each), or when `dir` already holds an artifact.
+does not cover every component of its type (the generator entries list the in-service
+generators of a type, once each, the same ones in both entries), or when `dir` already holds
+an artifact.
 """
 function _write_artifact(dir::AbstractString, sys::OpenAPISystem, rec::RecordedOutputs)
     _check_coverage(sys, rec)

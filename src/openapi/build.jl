@@ -92,8 +92,9 @@ end
 
 """
 Build the input document of `pm_data` and, in the same pass, record the solved operating
-point the case file carries: every bus voltage, and the branch flows when the file has
-them. See [`build_openapi_system`](@ref) for the keyword arguments.
+point the case file carries: every bus voltage, the active and reactive power of every
+in-service machine, and the branch flows when the file has them.
+See [`build_openapi_system`](@ref) for the keyword arguments.
 """
 function _build_power_flow_case(
     pm_data::PowerModelsData;
@@ -177,10 +178,26 @@ Parse a case once, write the solved operating point it carries as an outputs art
 [`build_openapi_system`](@ref) does with the same arguments.
 
 The artifact holds one `power_flow` model with one time step: the voltage magnitude and
-angle of every bus as the file states them and, for a Matpower file whose branch rows have
+angle of every bus as the file states them, the active and reactive power (`PG` and `QG`) of
+every in-service machine at a bus of any type and, for a Matpower file whose branch rows have
 the solved columns 14–17, the active and reactive flows at both ends of each AC branch.
+An out-of-service machine has no row.
 Its system bundle is the returned document.
+The system holds the inputs.
+A machine regulates a bus voltage when it is in service, sits at a bus of type 2 or 3, has a
+machine control mode (`WMOD`) other than 2 or 3, and has a reactive power range with `qmax`
+greater than `qmin`, both finite.
+A machine at a bus of type 3 has no active power setpoint; a machine at an area-slack bus (type 2)
+keeps its active power setpoint.
+Bus types are the file's.
 The artifact does not change the returned system.
+
+Two regulating devices (machines, FACTS devices in normal mode and VSC converters under AC
+voltage control) that ask one bus for different voltages throw an `IS.DataFormatError`, with no
+tolerance: `Bus 7 is regulated to two different voltages: <device> asks for 1.02 pu, <device>
+asks for 1.03 pu`.
+A regulating device whose regulated bus is not a bus of the case throws an `IS.DataFormatError`:
+`<device> regulates bus 99, which is not a bus of the case`.
 
 `dir` is created when it does not exist. Each of these throws an `ArgumentError` before
 anything is written: `pm_data` that is not in per unit (parsed with

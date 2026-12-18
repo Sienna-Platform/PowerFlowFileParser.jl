@@ -474,3 +474,43 @@ end
     end
     @test !any(type == "HydroTurbine" for (_, type) in keys(PFP.get_datasets(rec)))
 end
+
+@testset "Generators: the P and Q entries must list the same machines" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    @test isnothing(PFP._check_coverage(sys, rec))
+    p = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard")
+    dropped = p.ids[end]
+    keep = 1:(length(p.ids) - 1)
+    PFP.get_datasets(rec)[("PowerFlowGeneratorActivePower", "ThermalStandard")] =
+        PFP.RecordedDataset(p.ids[keep], p.names[keep], p.values[keep])
+    message =
+        "PowerFlowGeneratorActivePower and PowerFlowGeneratorReactivePower on " *
+        "ThermalStandard list different components; ids that differ: $dropped"
+    @test_throws ArgumentError(message) PFP._check_coverage(sys, rec)
+end
+
+@testset "Generators: a type with Q rows and no P rows throws" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    q = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard")
+    delete!(PFP.get_datasets(rec), ("PowerFlowGeneratorActivePower", "ThermalStandard"))
+    message =
+        "PowerFlowGeneratorActivePower and PowerFlowGeneratorReactivePower on " *
+        "ThermalStandard list different components; ids that differ: " *
+        join(sort(q.ids), ", ")
+    @test_throws ArgumentError(message) PFP._check_coverage(sys, rec)
+end
+
+@testset "Generators: a type recorded in one entry only throws" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    p = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard")
+    only_p = PFP.RecordedOutputs("matpower")
+    for (id, name, value) in zip(p.ids, p.names, p.values)
+        PFP.record_output!(
+            only_p, "PowerFlowGeneratorActivePower", "ThermalStandard", id, name, value)
+    end
+    message =
+        "PowerFlowGeneratorActivePower and PowerFlowGeneratorReactivePower on " *
+        "ThermalStandard list different components; ids that differ: " *
+        join(sort(p.ids), ", ")
+    @test_throws ArgumentError(message) PFP._check_coverage(sys, only_p)
+end
