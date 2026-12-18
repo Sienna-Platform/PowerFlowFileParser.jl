@@ -689,54 +689,25 @@ _registered_type_name(::Val{T}) where {T} = String(T)
 _registered_type_name(::Val{:HydroTurbine}) = "HydroDispatch"
 
 """
-Record the solved power of a generator, in per unit on the system base, for the datasets it
-belongs to: reactive power when it regulates voltage, active power when its bus is the REF
-bus or an area slack bus. The name of a generator that regulates a bus other than its own
-is added to `remote_regulating`; the outputs treat it as regulating its own bus.
+Record the solved power of an in-service generator, its `QG` and `PG` in per unit on the
+system base, under the component type it is registered as. An out-of-service generator has
+no row.
 """
 function _record_generator_outputs!(
     rec::RecordedOutputs,
     reg::IdRegistry,
-    bus_types::Dict{Int, Int},
-    slack_buses::Set{Int},
-    remote_regulating::Vector{String},
     type_name::AbstractString,
     gen_entry::Dict,
     gen_name::AbstractString,
 )
-    regulates = _gen_regulates_voltage(bus_types, gen_entry)
-    reports_p = _gen_reports_active_power(slack_buses, gen_entry)
-    if !(regulates || reports_p)
+    if !Bool(gen_entry["gen_status"])
         return
     end
     id = get_id(reg, type_name, gen_name)
-    if regulates
-        remote = Int(get(gen_entry, "regulated_bus_number", 0))
-        if !iszero(remote) && remote != Int(gen_entry["gen_bus"])
-            push!(remote_regulating, String(gen_name))
-        end
-        record_output!(
-            rec, "PowerFlowGeneratorReactivePower", type_name, id, gen_name,
-            gen_entry["qg"])
-    end
-    if reports_p
-        record_output!(
-            rec, "PowerFlowGeneratorActivePower", type_name, id, gen_name, gen_entry["pg"])
-    end
-    return
-end
-
-const MAX_LISTED_REMOTE_GENERATORS = 5
-
-function _warn_remote_regulation(remote_regulating::Vector{String})
-    if isempty(remote_regulating)
-        return
-    end
-    listed = join(first(remote_regulating, MAX_LISTED_REMOTE_GENERATORS), ", ")
-    more = length(remote_regulating) > MAX_LISTED_REMOTE_GENERATORS ? ", ..." : ""
-    @warn "$(length(remote_regulating)) generators regulate a bus other than their own " *
-          "(first: $listed$more); their reactive power is recorded as regulating " *
-          "their own bus"
+    record_output!(
+        rec, "PowerFlowGeneratorReactivePower", type_name, id, gen_name, gen_entry["qg"])
+    record_output!(
+        rec, "PowerFlowGeneratorActivePower", type_name, id, gen_name, gen_entry["pg"])
     return
 end
 
@@ -765,8 +736,6 @@ function read_generation!(
     used = Set{Tuple{Int, String}}()
     frequency = _dynamics_frequency(data, records)
     bus_types = _bus_types(data)
-    slack_buses = _slack_buses(data)
-    remote_regulating = String[]
 
     for (gen_key, gen_entry) in _sorted_pm_entries(data["gen"])
         pm_gen = merge(gen_entry,
@@ -781,23 +750,18 @@ function read_generation!(
             sys, reg, records, used, type_name, bus_id, pm_gen, gen_name, sys_mbase,
             frequency,
         )
-            _record_generator_outputs!(
-                rec, reg, bus_types, slack_buses, remote_regulating, "Source", gen_entry,
-                gen_name,
-            )
+            _record_generator_outputs!(rec, reg, "Source", gen_entry, gen_name)
             record_source!(reg, "gen", gen_key)
             continue
         end
         _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
             sys_mbase)
         _record_generator_outputs!(
-            rec, reg, bus_types, slack_buses, remote_regulating,
-            _registered_type_name(Val(Symbol(type_name))), gen_entry, gen_name,
+            rec, reg, _registered_type_name(Val(Symbol(type_name))), gen_entry, gen_name,
         )
         record_source!(reg, "gen", gen_key)
     end
     _report_unused_dynamics(records, used)
-    _warn_remote_regulation(remote_regulating)
 
     for (_, pm_storage) in _sorted_pm_entries(get(data, "storage", Dict{String, Any}()))
         storage_name = String(_get_name(pm_storage))

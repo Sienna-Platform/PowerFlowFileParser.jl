@@ -289,18 +289,113 @@ function _gen_ids_by_bus(sys)
     )
 end
 
-@testset "Generators: the Q dataset lists the regulating generators" begin
+_gen_component(sys, type, id) =
+    only(g for g in PFP.get_components(sys, type) if PFP.get_value(g, :id) == id)
+
+@testset "Generators: every in-service machine has a P row and a Q row" begin
     (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
     ids = _gen_ids_by_bus(sys)
-    ds = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard")
-    @test Set(ds.ids) == Set([ids[1], ids[2]])
+    q = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard")
+    p = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard")
+    @test q.ids == [ids[1], ids[2], ids[3]]
+    @test p.ids == q.ids
+    @test p.names == q.names
+    # PG and QG in MW and MVAr over the 50 MVA base.
+    @test p.values ≈ [60.5, 30.0, 10.0] ./ 50.0
+    @test q.values ≈ [16.0, 5.0, 2.0] ./ 50.0
 end
 
-@testset "Generators: the P dataset lists only the REF and SLACK generators" begin
+@testset "Generators: an out-of-service machine has no row" begin
     (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
     ids = _gen_ids_by_bus(sys)
-    ds = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard")
-    @test ds.ids == [ids[1]]
+    @test !PFP.get_value(_gen_component(sys, "ThermalStandard", ids[4]), :available)
+    for entry in ("PowerFlowGeneratorReactivePower", "PowerFlowGeneratorActivePower")
+        @test !(ids[4] in _dataset(rec, entry, "ThermalStandard").ids)
+    end
+end
+
+@testset "Generators: a machine at a PQ bus has rows" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    ids = _gen_ids_by_bus(sys)
+    q = _by_id(_dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard"))
+    p = _by_id(_dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard"))
+    @test q[ids[3]] ≈ 2.0 / 50.0
+    @test p[ids[3]] ≈ 10.0 / 50.0
+    pq_gen = _gen_component(sys, "ThermalStandard", ids[3])
+    @test PFP.get_value(pq_gen, :reactive_power_setpoint) ≈ 2.0
+end
+
+@testset "Generators: a remote-regulating machine's Q row is its QG and no warning is logged" begin
+    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+    pm.data["gen"][2]["regulated_bus_number"] = 3
+    logs, (sys, rec) = Test.collect_test_logs(; min_level = Logging.Warn) do
+        PFP._build_power_flow_case(pm)
+    end
+    @test isempty(logs)
+    ids = _gen_ids_by_bus(sys)
+    q = _by_id(_dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard"))
+    @test q[ids[2]] ≈ 5.0 / 50.0
+end
+
+@testset "Generators: a machine without a Q range has rows" begin
+    # Equal limits, then reversed limits, on the generator at bus 2 (per unit on 50 MVA).
+    for (qmin, qmax) in ((0.1, 0.1), (0.2, -0.2))
+        pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+        pm.data["gen"][2]["qmin"] = qmin
+        pm.data["gen"][2]["qmax"] = qmax
+        dir = mktempdir()
+        sys = PFP.write_power_flow_case(dir, pm)
+        ids = _gen_ids_by_bus(sys)
+        setpoint = PFP.get_value(
+            _gen_component(sys, "ThermalStandard", ids[2]), :reactive_power_setpoint)
+        @test setpoint ≈ 5.0
+        reader = _reader(dir)
+        for (entry, axis, value) in (
+            ("PowerFlowGeneratorReactivePower", "ThermalStandard__reactive_power",
+                setpoint / 50.0),
+            ("PowerFlowGeneratorActivePower", "ThermalStandard__active_power",
+                30.0 / 50.0),
+        )
+            read_back = Dict(
+                zip(
+                    vec(IS.get_ids(_axis(reader, axis))),
+                    vec(_read(reader, entry, "ThermalStandard")),
+                ),
+            )
+            @test read_back[ids[2]] ≈ value
+        end
+    end
+end
+
+@testset "Generators: a swing machine's P row equals its PG" begin
+    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+    # Bus 1 is the REF bus; bus 2 becomes an area slack bus.
+    pm.data["bus"][2]["area_slack"] = true
+    (sys, rec) = PFP._build_power_flow_case(pm)
+    ids = _gen_ids_by_bus(sys)
+    p = _by_id(_dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard"))
+    @test p[ids[1]] ≈ 60.5 / 50.0
+    @test p[ids[2]] ≈ 30.0 / 50.0
+end
+
+@testset "Generators: a machine replaced by a dynamics source has rows under Source" begin
+    pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+    replaced = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 102)
+    replaced["qg"] = 0.3
+    dyr = PFP.parse_dyr(joinpath(DATA_DIR, "psse_dyr", "TestGENCLS.dyr"))
+    (sys, rec) = PFP._build_power_flow_case(pm; dyr = dyr)
+    source = only(PFP.get_components(sys, "Source"))
+    for (entry, value) in (
+        # PG 100 MW on the 100 MVA base, and the QG set above.
+        ("PowerFlowGeneratorActivePower", 1.0),
+        ("PowerFlowGeneratorReactivePower", 0.3),
+    )
+        ds = _dataset(rec, entry, "Source")
+        @test ds.ids == [PFP.get_value(source, :id)]
+        @test ds.values ≈ [value]
+        @test _dataset(rec, entry, "ThermalStandard").names ==
+              ["generator-101-1", "generator-103-1"]
+    end
 end
 
 @testset "Generators: values equal natural MW over the system base, not the device base" begin
@@ -314,36 +409,10 @@ end
     @test q[ids[2]] ≈ 5.0 / 50.0
 end
 
-@testset "Generators: a non-regulating or out-of-service generator is in neither dataset" begin
-    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
-    ids = _gen_ids_by_bus(sys)
-    for entry in
-        ("PowerFlowGeneratorReactivePower", "PowerFlowGeneratorActivePower")
-        ds = _dataset(rec, entry, "ThermalStandard")
-        @test !(ids[3] in ds.ids)
-        @test !(ids[4] in ds.ids)
-    end
-    pq_gen = only(
-        g for g in PFP.get_components(sys, "ThermalStandard") if
-        PFP.get_value(g, :id) == ids[3]
-    )
-    @test PFP.get_value(pq_gen, :reactive_power_setpoint) ≈ 2.0
-end
-
-@testset "Generators: an IREG naming another bus warns and regulates its own bus" begin
-    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
-    pm.data["gen"][2]["regulated_bus_number"] = 3
-    (sys, rec) =
-        @test_logs (:warn, r"gen-2") match_mode = :any PFP._build_power_flow_case(
-            pm,
-        )
-    ids = _gen_ids_by_bus(sys)
-    @test ids[2] in _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard").ids
-end
-
 @testset "Generators: the artifact passes the power convention" begin
     dir = mktempdir()
-    PFP.write_power_flow_case(dir, GENERATORS_MATPOWER)
+    sys = PFP.write_power_flow_case(dir, GENERATORS_MATPOWER)
+    ids = _gen_ids_by_bus(sys)
     reader = _reader(dir)
     model = only(IS.get_models(IS.get_document(reader)))
     names = Set(IS.get_name.(IS.get_datasets(model)))
@@ -351,8 +420,8 @@ end
     @test "PowerFlowGeneratorActivePower__ThermalStandard" in names
     q_axis = _axis(reader, "ThermalStandard__reactive_power")
     p_axis = _axis(reader, "ThermalStandard__active_power")
-    @test length(vec(IS.get_ids(q_axis))) == 2
-    @test length(vec(IS.get_ids(p_axis))) == 1
+    @test vec(IS.get_ids(q_axis)) == [ids[1], ids[2], ids[3]]
+    @test vec(IS.get_ids(p_axis)) == [ids[1], ids[2], ids[3]]
 end
 
 @testset "Generators: the generator entries must list each device once" begin
@@ -375,45 +444,33 @@ end
     pm.data["gen"][2]["type"] = "HY"
     (sys, rec) = PFP._build_power_flow_case(pm)
     hydro = only(PFP.get_components(sys, "HydroDispatch"))
-    ds = _dataset(rec, "PowerFlowGeneratorReactivePower", "HydroDispatch")
-    @test ds.ids == [PFP.get_value(hydro, :id)]
-    @test !(
-        (
-            "PowerFlowGeneratorReactivePower", "HydroTurbine",
-        ) in keys(PFP.get_datasets(rec))
+    for (entry, value) in (
+        ("PowerFlowGeneratorReactivePower", 5.0 / 50.0),
+        ("PowerFlowGeneratorActivePower", 30.0 / 50.0),
     )
+        ds = _dataset(rec, entry, "HydroDispatch")
+        @test ds.ids == [PFP.get_value(hydro, :id)]
+        @test ds.values ≈ [value]
+        @test !((entry, "HydroTurbine") in keys(PFP.get_datasets(rec)))
+    end
 end
 
-@testset "Generators: ACTIVSg2000.m parses with hydro generators" begin
+@testset "Generators: ACTIVSg2000.m parses with rows for hydro under HydroDispatch" begin
     (sys, rec) = PFP._build_power_flow_case(
         PFP.PowerModelsData(joinpath(MATPOWER_DIR, "ACTIVSg2000.m")))
-    @test !isempty(PFP.get_components(sys, "HydroDispatch"))
-    @test haskey(
-        PFP.get_datasets(rec), ("PowerFlowGeneratorReactivePower", "HydroDispatch"))
-end
-
-@testset "Generators: an area slack generator is in the P and Q datasets" begin
-    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
-    pm.data["bus"][2]["area_slack"] = true
-    pm.data["gen"][4]["gen_status"] = 1
-    (sys, rec) = PFP._build_power_flow_case(pm)
-    ids = _gen_ids_by_bus(sys)
-    p = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard").ids
-    q = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard").ids
-    @test Set(p) == Set([ids[1], ids[2]])
-    @test Set(q) == Set([ids[1], ids[2], ids[4]])
-end
-
-@testset "Generators: remote regulation logs one warning for all generators" begin
-    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
-    pm.data["gen"][1]["regulated_bus_number"] = 3
-    pm.data["gen"][2]["regulated_bus_number"] = 3
-    # Two machines that regulate one bus must ask it for one voltage.
-    pm.data["gen"][2]["vg"] = pm.data["gen"][1]["vg"]
-    @test_logs (:warn, r"2 generators regulate a bus other than their own") match_mode =
-        :any PFP._build_power_flow_case(pm)
-    logs = Test.collect_test_logs() do
-        PFP._build_power_flow_case(pm)
+    # The case has 25 hydro machines, 20 of them in service, on a 100 MVA base.
+    hydro = PFP.get_components(sys, "HydroDispatch")
+    @test length(hydro) == 25
+    in_service = [h for h in hydro if PFP.get_value(h, :available)]
+    q = _dataset(rec, "PowerFlowGeneratorReactivePower", "HydroDispatch")
+    p = _dataset(rec, "PowerFlowGeneratorActivePower", "HydroDispatch")
+    @test length(q.ids) == 20
+    @test Set(q.ids) == Set(PFP.get_value(h, :id) for h in in_service)
+    @test p.ids == q.ids
+    p_by_id = _by_id(p)
+    for h in in_service
+        @test p_by_id[PFP.get_value(h, :id)] ≈
+              PFP.get_value(h, :active_power_setpoint) / 100.0
     end
-    @test count(l -> occursin("regulate a bus other", l.message), logs[1]) == 1
+    @test !any(type == "HydroTurbine" for (_, type) in keys(PFP.get_datasets(rec)))
 end

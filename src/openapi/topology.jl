@@ -302,21 +302,6 @@ function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
 end
 
 """
-The numbers of the buses that hold the system slack: the REF bus and every area slack
-(PSS/E ISW) bus. PowerModels marks an area slack bus with `"area_slack" => true` on a PV bus.
-"""
-function _slack_buses(data::Dict)
-    return Set{Int}(
-        Int(d["bus_i"]) for
-        d in values(data["bus"]) if Int(d["bus_type"]) == 3 || get(d, "area_slack", false)
-    )
-end
-
-function _gen_reports_active_power(slack_buses::Set{Int}, gen::Dict)
-    return Bool(gen["gen_status"]) && Int(gen["gen_bus"]) in slack_buses
-end
-
-"""
 `ACBus.voltage_setpoint` by bus number: the target of every in-service device that regulates
 the bus, at the bus or from a remote terminal. The schema removed the device-level setpoints
 (generator `VS`, FACTS `VSET`, VSC AC voltage setpoint), so each lands here.
