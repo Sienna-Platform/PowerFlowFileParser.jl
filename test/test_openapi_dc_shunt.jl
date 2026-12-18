@@ -71,6 +71,41 @@ end
     @test PFP.get_value(vsc, :max_dc_current_to) ≈ 9999.0
 end
 
+@testset "TwoTerminalVSCLine: an out-of-service AC_VOLTAGE line sets its regulated bus" begin
+    # WECC planning cases keep out-of-service VSC lines whose converters have MODE = 1.
+    # PowerSystems rejects an AC_VOLTAGE converter whose regulated bus has no setpoint.
+    file = joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line_out_of_service.raw")
+    original = read_fixture(file)
+    mode_edits = (
+        "     1, 0, 0, 150.000,1.05000," => "     1, 0, 1, 150.000,1.05000,",
+        "     3, 0, 0, -20.000,1.02500," => "     3, 0, 1, -20.000,1.02500,",
+    )
+    for (target, _) in mode_edits
+        @test occursin(target, original)
+    end
+    raw = replace(original, mode_edits...)
+    sys = mktempdir() do dir
+        path = joinpath(dir, "vsc_line.raw")
+        write(path, raw)
+        PFP.build_openapi_system(PFP.PowerModelsData(path))
+    end
+    vsc = only(PFP.get_components(sys, "TwoTerminalVSCLine"))
+    @test PFP.get_value(vsc, :available) == false
+    @test PFP.get_value(vsc, :ac_control_from) == "AC_VOLTAGE"
+    @test PFP.get_value(vsc, :ac_control_to) == "AC_VOLTAGE"
+    setpoint(number) = PFP.get_value(
+        only(
+            b for b in PFP.get_components(sys, "ACBus") if
+            PFP.get_value(b, :number) == number
+        ),
+        :voltage_setpoint,
+    )
+    # Bus 3 has no in-service regulator, so it takes the line's ACSET.
+    @test setpoint(3) == 1.025
+    # Bus 1 keeps its in-service generator's VS over the line's 1.05.
+    @test setpoint(1) == 1.0
+end
+
 @testset "TwoTerminalGenericHVDCLine (matpower): native pminf/pmaxf/... ×baseMVA" begin
     pm = PFP.PowerModelsData(joinpath(MATPOWER_DIR, "case5_dc.m"))
     sys = PFP.build_openapi_system(pm)
