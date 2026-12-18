@@ -389,3 +389,194 @@ end
     sys = PFP.build_openapi_system(pm)
     @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.03
 end
+
+"""The 14-bus fixture's machine `id` at bus `bus`."""
+function _fourteen_bus_machine(pm, bus::Int, id::String)
+    return only(
+        g for g in values(pm.data["gen"]) if
+        g["gen_bus"] == bus && strip(g["source_id"][3]) == id
+    )
+end
+
+"""What `build_openapi_system(pm)` throws, or `nothing` when it builds."""
+function _build_error(pm)
+    return try
+        PFP.build_openapi_system(pm)
+        nothing
+    catch e
+        e
+    end
+end
+
+"""The 14-bus fixture with each `old => new` applied once, after checking `old` is there."""
+function _edited_fourteen_bus(edits::Pair{String, String}...)
+    raw = read_fixture(FOURTEEN_BUS_FIXTURE)
+    for (old, new) in edits
+        @test count(old, raw) == 1
+        raw = replace(raw, old => new)
+    end
+    path = joinpath(mktempdir(), "fourteen_bus.raw")
+    write(path, raw)
+    return PFP.PowerModelsData(path)
+end
+
+@testset "two local machines with different VS" begin
+    pm = fourteen_bus_pm_data()
+    _fourteen_bus_machine(pm, 101, "1")["vg"] = 1.02
+    _fourteen_bus_machine(pm, 101, "2")["vg"] = 1.03
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
+            "Bus 101 is regulated to two different voltages: " *
+            "generator 'generator-101-1' at bus 101 (regulated bus 0) asks for 1.02 pu, " *
+            "generator 'generator-101-2' at bus 101 (regulated bus 0) asks for 1.03 pu",
+        ),
+    )
+end
+
+@testset "two remote machines on one bus with different VS" begin
+    pm = fourteen_bus_pm_data()
+    for (bus, vs) in ((108, 1.03), (110, 1.02))
+        machine = _fourteen_bus_machine(pm, bus, "1")
+        machine["regulated_bus_number"] = 104
+        machine["vg"] = vs
+    end
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
+            "Bus 104 is regulated to two different voltages: " *
+            "generator 'generator-108-1' at bus 108 (regulated bus 104) asks for 1.03 pu, " *
+            "generator 'generator-110-1' at bus 110 (regulated bus 104) asks for 1.02 pu",
+        ),
+    )
+end
+
+@testset "a local and a remote machine with different VS" begin
+    pm = fourteen_bus_pm_data()
+    machine = _fourteen_bus_machine(pm, 110, "1")
+    machine["regulated_bus_number"] = 101
+    machine["vg"] = 1.02
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
+            "Bus 101 is regulated to two different voltages: " *
+            "generator 'generator-101-1' at bus 101 (regulated bus 0) asks for 1.0 pu, " *
+            "generator 'generator-110-1' at bus 110 (regulated bus 101) asks for 1.02 pu",
+        ),
+    )
+end
+
+@testset "a machine and a FACTS device with different VS" begin
+    pm = fourteen_bus_pm_data()
+    @test only(values(pm.data["facts"]))["voltage_setpoint"] == 1.0
+    _fourteen_bus_machine(pm, 108, "1")["vg"] = 1.01
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
+            "Bus 108 is regulated to two different voltages: " *
+            "generator 'generator-108-1' at bus 108 (regulated bus 0) asks for 1.01 pu, " *
+            "FACTS device 'FACTS      1' at bus 108 (regulated bus 0) asks for 1.0 pu",
+        ),
+    )
+end
+
+@testset "a machine and a VSC converter with different AC setpoints" begin
+    # The from converter of VSCLINE1 holds AC voltage at bus 1, where the machine's VS is
+    # 1.0.
+    from_converter = "     1, 1, 1, 150.000,1.00000,"
+    raw = read_fixture(joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line.raw"))
+    @test count(from_converter, raw) == 1
+    path = joinpath(mktempdir(), "vsc_line.raw")
+    write(path, replace(raw, from_converter => "     1, 1, 1, 150.000,1.05000,"))
+    err = _build_error(PFP.PowerModelsData(path))
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
+            "Bus 1 is regulated to two different voltages: " *
+            "generator 'generator-1-1' at bus 1 (regulated bus 0) asks for 1.0 pu, " *
+            "from converter of VSC line 'VSCLINE1' at bus 1 (regulated bus 0) asks for 1.05 pu",
+        ),
+    )
+end
+
+@testset "test cases with converters that disagree with their bus do not build" begin
+    # In case25_v35_savnwb the converter's regulated bus 3008 is not a bus of the case, so
+    # its setpoint falls back to its own bus 213.
+    for (file, message) in (
+        (
+            "frankenstein_70.raw",
+            "Bus 1008 is regulated to two different voltages: " *
+            "FACTS device '2' at bus 1008 (regulated bus 0) asks for 1.03376 pu, " *
+            "to converter of VSC line 'VSCDC Ln 1' at bus 1008 (regulated bus 0) asks for 1.021 pu",
+        ),
+        (
+            "case25_v35_savnwb.raw",
+            "Bus 213 is regulated to two different voltages: " *
+            "generator 'generator-213-1' at bus 213 (regulated bus 0) asks for 1.01558 pu, " *
+            "to converter of VSC line 'VDCLINE1' at bus 213 (regulated bus 3008) asks for 0.99 pu",
+        ),
+    )
+        err = _build_error(PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, file)))
+        @test err isa IS.DataFormatError
+        @test string(err) == string(IS.DataFormatError(message))
+    end
+end
+
+@testset "equal VS values never conflict" begin
+    # Bus 101's two machines write VS as 1.0 and 1.00; the machine at bus 110 regulates bus
+    # 101 remotely with VS 1.000.
+    pm = _edited_fourteen_bus(
+        "   101,'1 ',  2088.167, -2446.801,  9999.000, -9999.000,1.00000,     0," => "   101,'1 ',  2088.167, -2446.801,  9999.000, -9999.000,1.0,     0,",
+        "   101,'2 ',  1089.478, -1276.592,  9999.000, -9999.000,1.00000,     0," => "   101,'2 ',  1089.478, -1276.592,  9999.000, -9999.000,1.00,     0,",
+        "   110,'1 ',   300.000,  2708.623,  9999.000, -9999.000,1.00000,     0," => "   110,'1 ',   300.000,  2708.623,  9999.000, -9999.000,1.000,   101,",
+    )
+    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
+    @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+end
+
+@testset "bus types are the file's" begin
+    # Bus 102 turns PV with a machine that has no Q range, bus 111 turns PV with its only
+    # machine out of service, and an AREA record makes PV bus 110 its area slack.
+    pm = _edited_fourteen_bus(
+        "   102,'BUS 102     ', 138.0000,1," => "   102,'BUS 102     ', 138.0000,2,",
+        "   102,'1 ',   300.000,   -50.000,  9999.000, -9999.000," => "   102,'1 ',   300.000,   -50.000,    50.000,    50.000,",
+        "   111,'BUS 111     ', 230.0000,1," => "   111,'BUS 111     ', 230.0000,2,",
+        "0.00000E+0, 0.00000E+0,1.00000,1,  100.0,  9999.000, -9999.000,   1,1.0000\n0 / END OF GENERATOR DATA" => "0.00000E+0, 0.00000E+0,1.00000,0,  100.0,  9999.000, -9999.000,   1,1.0000\n0 / END OF GENERATOR DATA",
+        "0 / END OF TRANSFORMER DATA, BEGIN AREA DATA\n" =>
+            "0 / END OF TRANSFORMER DATA, BEGIN AREA DATA\n" *
+            "     1,   110,     0.000,    10.000,'AREA1       '\n",
+    )
+    @test _fourteen_bus_machine(pm, 111, "1")["gen_status"] == 0
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_acbus(sys, 102), :bustype) == "PV"
+    @test isnothing(PFP.get_value(_acbus(sys, 102), :voltage_setpoint))
+    @test PFP.get_value(_acbus(sys, 111), :bustype) == "PV"
+    @test isnothing(PFP.get_value(_acbus(sys, 111), :voltage_setpoint))
+    @test PFP.get_value(_acbus(sys, 110), :bustype) == "SLACK"
+    @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.0
+end
+
+@testset "a remote VS is written onto a PV bus whose own machines regulate elsewhere" begin
+    # PV bus 110's machine regulates bus 104; machine 2 of REF bus 101 regulates bus 110.
+    pm = _edited_fourteen_bus(
+        "   110,'1 ',   300.000,  2708.623,  9999.000, -9999.000,1.00000,     0," => "   110,'1 ',   300.000,  2708.623,  9999.000, -9999.000,1.02000,   104,",
+        "   101,'2 ',  1089.478, -1276.592,  9999.000, -9999.000,1.00000,     0," => "   101,'2 ',  1089.478, -1276.592,  9999.000, -9999.000,1.03000,   110,",
+    )
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_acbus(sys, 110), :bustype) == "PV"
+    @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.03
+    @test PFP.get_value(_acbus(sys, 104), :voltage_setpoint) == 1.02
+    @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
+    remote = Dict(
+        PFP.get_value(g, :name) => PFP.get_value(g, :remote_regulated_bus) for
+        g in PFP.get_components(sys, "ThermalStandard")
+    )
+    @test remote["generator-110-1"] == PFP.get_value(_acbus(sys, 104), :id)
+    @test remote["generator-101-2"] == PFP.get_value(_acbus(sys, 110), :id)
+end

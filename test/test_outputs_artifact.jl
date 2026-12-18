@@ -408,6 +408,8 @@ end
     pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
     pm.data["gen"][1]["regulated_bus_number"] = 3
     pm.data["gen"][2]["regulated_bus_number"] = 3
+    # Two machines that regulate one bus must ask it for one voltage.
+    pm.data["gen"][2]["vg"] = pm.data["gen"][1]["vg"]
     @test_logs (:warn, r"2 generators regulate a bus other than their own") match_mode =
         :any PFP._build_power_flow_case(pm)
     logs = Test.collect_test_logs() do

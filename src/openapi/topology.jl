@@ -194,22 +194,42 @@ function read_loadzones!(sys::OpenAPISystem, data::Dict; kwargs...)
     return
 end
 
+const _RegulatedVoltage = @NamedTuple{value::Float64, source::String}
+
 """
 Record `value` as the voltage setpoint (pu on the bus base) of bus `number`, for the device
-`source`. A second device that asks for a different value keeps the first and warns.
+`source`. A device that asks a bus for a value different from the one it holds throws an
+`IS.DataFormatError` naming both devices; values are compared as parsed, with no tolerance.
 """
 function _add_voltage_setpoint!(
-    setpoints::Dict{Int, Float64},
+    setpoints::Dict{Int, _RegulatedVoltage},
     number::Int,
     value::Real,
-    source::AbstractString,
+    source::String,
 )
+    requested = Float64(value)
     if !haskey(setpoints, number)
-        setpoints[number] = Float64(value)
-    elseif !isapprox(setpoints[number], value; atol = 1e-6)
-        @warn "$source regulates bus $number to $value pu, but the setpoint is already $(setpoints[number]) pu; keeping $(setpoints[number])"
+        setpoints[number] = (value = requested, source = source)
+        return
+    end
+    held = setpoints[number]
+    if held.value != requested
+        throw(
+            IS.DataFormatError(
+                "Bus $number is regulated to two different voltages: " *
+                "$(held.source) asks for $(held.value) pu, $source asks for $requested pu",
+            ),
+        )
     end
     return
+end
+
+"""
+How a voltage conflict names a regulating device: its kind, name and bus, and the regulated
+bus number of the file (`0` for its own bus).
+"""
+function _regulating_device_label(kind::String, d::Dict, bus::Int, regulated_bus::Int)
+    return "$kind '$(strip(_get_pm_dict_name(d)))' at bus $bus (regulated bus $regulated_bus)"
 end
 
 """
@@ -284,32 +304,38 @@ device regulates (see `_nb_regulated_bus`).
 
 A regulated bus number that is not a bus of the case falls back to the device's own bus, as
 the component builders do.
+
+A remote target takes the setpoint whatever its type and whatever its own machines regulate.
+Two devices that ask one bus for different values throw an `IS.DataFormatError` (see
+`_add_voltage_setpoint!`).
 """
 function _bus_voltage_setpoints(data::Dict)
-    setpoints = Dict{Int, Float64}()
+    setpoints = Dict{Int, _RegulatedVoltage}()
     bus_types = _bus_types(data)
     for (_, d) in _sorted_pm_entries(get(data, "gen", Dict{String, Any}()))
         gen_bus = Int(d["gen_bus"])
         if !_gen_regulates_voltage(bus_types, d)
             continue
         end
-        target = _setpoint_bus(
-            bus_types, Int(get(d, "regulated_bus_number", 0)), gen_bus,
+        regulated_bus = Int(get(d, "regulated_bus_number", 0))
+        _add_voltage_setpoint!(
+            setpoints,
+            _setpoint_bus(bus_types, regulated_bus, gen_bus),
+            d["vg"],
+            _regulating_device_label("generator", d, gen_bus, regulated_bus),
         )
-        _add_voltage_setpoint!(setpoints, target, d["vg"], "generator at bus $gen_bus")
     end
     for (_, d) in _sorted_pm_entries(get(data, "facts", Dict{String, Any}()))
         if !Bool(d["available"]) || _facts_control_mode(Int(d["control_mode"])) != "NML"
             continue
         end
-        target = _setpoint_bus(
-            bus_types, Int(get(d, "regulated_bus_number", 0)), Int(d["bus"]),
-        )
+        facts_bus = Int(d["bus"])
+        regulated_bus = Int(get(d, "regulated_bus_number", 0))
         _add_voltage_setpoint!(
             setpoints,
-            target,
+            _setpoint_bus(bus_types, regulated_bus, facts_bus),
             d["voltage_setpoint"],
-            "FACTS device at bus $(d["bus"])",
+            _regulating_device_label("FACTS device", d, facts_bus, regulated_bus),
         )
     end
     for (_, d) in _sorted_pm_entries(get(data, "vscline", Dict{String, Any}()))
@@ -320,17 +346,19 @@ function _bus_voltage_setpoints(data::Dict)
             if !d["ac_voltage_control_$side"]
                 continue
             end
-            target = _setpoint_bus(
-                bus_types, Int(get(d, "regulated_bus_number_$side", 0)),
-                Int(d[terminal]),
-            )
+            converter_bus = Int(d[terminal])
+            regulated_bus = Int(get(d, "regulated_bus_number_$side", 0))
             _add_voltage_setpoint!(
-                setpoints, target, d["ac_setpoint_$side"],
-                "VSC converter ($side) of VSC line $(d["index"])",
+                setpoints,
+                _setpoint_bus(bus_types, regulated_bus, converter_bus),
+                d["ac_setpoint_$side"],
+                _regulating_device_label(
+                    "$side converter of VSC line", d, converter_bus, regulated_bus,
+                ),
             )
         end
     end
-    return setpoints
+    return Dict{Int, Float64}(number => held.value for (number, held) in setpoints)
 end
 
 """

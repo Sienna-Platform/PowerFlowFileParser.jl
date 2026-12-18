@@ -235,9 +235,17 @@ end
         @test ext[key] == raw[key]
     end
 
-    # (rating, rating_b, rating_c) on each winding's own circuit.
-    function winding_ratings(file)
-        pm = PowerFlowFileParser.PowerModelsData(joinpath(PSSE_RAW_DIR, file))
+    # (rating, rating_b, rating_c) on each winding's own circuit, after `edits` set each
+    # VSC converter's ACSET to the voltage its bus already holds, so the case builds.
+    function winding_ratings(file, edits::Pair{String, String}...)
+        raw = read_fixture(joinpath(PSSE_RAW_DIR, file))
+        for (old, new) in edits
+            @test count(old, raw) == 1
+            raw = replace(raw, old => new)
+        end
+        path = joinpath(mktempdir(), file)
+        write(path, raw)
+        pm = PowerFlowFileParser.PowerModelsData(path)
         sys = PowerFlowFileParser.build_openapi_system(pm; power_units = "NATURAL_UNITS")
         circuits = Dict(
             PowerFlowFileParser.get_value(c, :id) => c for
@@ -258,10 +266,17 @@ end
 
     # RATCn = 0 stays unset and must not erase the RATAn and RATBn limits.
     absent = PowerFlowFileParser.ABSENT
-    @test winding_ratings("frankenstein_70.raw") ==
-          [[336.0, 336.0, absent], [268.0, 268.0, absent], [84.0, 84.0, absent]]
+    @test winding_ratings(
+        "frankenstein_70.raw",
+        "  1008, 2, 1, -20.000,1.02100," => "  1008, 2, 1, -20.000,1.03376,",
+    ) == [[336.0, 336.0, absent], [268.0, 268.0, absent], [84.0, 84.0, absent]]
     # Every rating here is distinct, so a swapped rating or winding can't pass.
-    @test winding_ratings("case25_v35_savnwb.raw") == [
+    @test winding_ratings(
+        "case25_v35_savnwb.raw",
+        "   213,   1,   1, 100.00,0.99000," => "   213,   1,   1, 100.00,1.01558,",
+        "   220,   2,   1,-100.00,1.00000," => "   220,   2,   1,-100.00,1.01500,",
+        "   222,   1,   1, 100.00,1.00000," => "   222,   1,   1, 100.00,1.04966,",
+    ) == [
         [1200.0, 1202.12, 1203.13],
         [1250.0, 1252.12, 1253.13],
         [1280.0, 1282.12, 1283.13],

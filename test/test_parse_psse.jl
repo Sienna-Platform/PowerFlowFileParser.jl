@@ -725,9 +725,10 @@ end
 
 @testset "v34 and v35 generators keep IREG and RMPCT" begin
     # Generator record columns of IREG and RMPCT. v35 inserts NREG after IREG, which
-    # moves RMPCT one column to the right.
-    for (fixture, rmpct_col) in
-        (("synthetic_v34_full.raw", 16), ("v35_off_area_load.raw", 17))
+    # moves RMPCT one column to the right. Bus 3 of the v34 fixture already holds 1.0 from
+    # its FACTS device and VSC converter, so the machine there regulates PQ bus 302.
+    for (fixture, rmpct_col, regulated_bus) in
+        (("synthetic_v34_full.raw", 16, 302), ("v35_off_area_load.raw", 17, 3))
         lines = split(read_fixture(joinpath(@__DIR__, "fixtures", fixture)), '\n')
         gen_start = findfirst(l -> occursin("BEGIN GENERATOR DATA", l), lines)
         gen_end = findfirst(l -> occursin("END OF GENERATOR DATA", l), lines)
@@ -737,7 +738,7 @@ end
         )
         fields = split(lines[ix], ',')
         fields[7] = "1.04000"
-        fields[8] = "     3"
+        fields[8] = lpad(regulated_bus, 6)
         fields[rmpct_col] = "  60.0"
         lines[ix] = join(fields, ',')
         mktempdir() do dir
@@ -745,12 +746,12 @@ end
             write(path, join(lines, '\n'))
             pm_data = PowerModelsData(path).data
             gen = only(g for g in values(pm_data["gen"]) if g["gen_bus"] == 2)
-            @test gen["ext"]["IREG"] == 3
+            @test gen["ext"]["IREG"] == regulated_bus
             @test gen["ext"]["RMPCT"] == 60.0
-            @test gen["regulated_bus_number"] == 3
+            @test gen["regulated_bus_number"] == regulated_bus
             # The regulated bus takes the generator's VS; its own bus takes none.
             setpoints = PFP._bus_voltage_setpoints(pm_data)
-            @test setpoints[3] == 1.04
+            @test setpoints[regulated_bus] == 1.04
             @test !haskey(setpoints, 2)
         end
     end
