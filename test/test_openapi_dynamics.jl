@@ -301,3 +301,20 @@ end
     source = named(sys, "Source", "generator-102-1")
     @test PFP.get_value(source, :operation_cost).value.energy_import_weekly_limit == 1.0e6
 end
+
+@testset "a Source at the type-3 bus carries no active power setpoint" begin
+    for (swing_bus, expected_null) in ((102, true), (101, false))
+        pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+        for (number, bus) in pm.data["bus"]
+            bus["bus_type"] = number == swing_bus ? 3 : 2
+        end
+        dyr = PFP.parse_dyr(joinpath(DYNAMICS_DYR_DIR, "TestGENCLS.dyr"))
+        sys = PFP.build_openapi_system(pm, dyr)
+        source = named(sys, "Source", "generator-102-1")
+        if expected_null
+            @test isnothing(PFP.get_value(source, :active_power_setpoint))
+        else
+            @test !isnothing(PFP.get_value(source, :active_power_setpoint))
+        end
+    end
+end

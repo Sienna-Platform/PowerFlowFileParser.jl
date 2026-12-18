@@ -184,6 +184,19 @@ function _reactive_power_setpoint(pm_gen::Dict, reactive_power::Real)
     return reactive_power
 end
 
+"""
+Active power setpoint of a generator, in natural MW. The swing machine's `PG` is the active
+power the swing bus balances, a solved value rather than an input, so a machine at a bus of
+type 3 gets `nothing`. An area-slack bus keeps bus type 2, so its machines keep `PG`.
+`read_generation!` marks the machines at a type-3 bus with `"swing_bus"`.
+"""
+function _active_power_setpoint(pm_gen::Dict, active_power::Real)
+    if get(pm_gen, "swing_bus", false)
+        return nothing
+    end
+    return active_power
+end
+
 """Copy a generator's PSS/E `ext` blob, folding in the source-impedance fields PSCB
 stashes there under `"r"`/`"x"`/`"rt"`/`"xt"` when present. Ported from the `ext`-merging
 block shared by PSCB's `make_thermal_gen` and `make_synchronous_condenser`."""
@@ -261,8 +274,8 @@ function make_thermal_generator!(
     _set_dynamic_injector!(component, reg, gen_name)
     set_value!(component, :operation_cost, make_thermal_cost(gen_name, pm_gen, sys_mbase))
     set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
+        _active_power_setpoint(pm_gen,
+            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
     set_value!(component, :reactive_power_setpoint,
         _reactive_power_setpoint(pm_gen,
             _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
@@ -306,8 +319,8 @@ function _make_hydro_dispatch_body!(
     set_value!(component, :operation_cost, make_hydro_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
     set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
+        _active_power_setpoint(pm_gen,
+            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
     set_value!(component, :reactive_power_setpoint,
         _reactive_power_setpoint(pm_gen,
             _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
@@ -376,8 +389,8 @@ function make_renewable_dispatch!(
     set_value!(component, :operation_cost, make_renewable_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
     set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
+        _active_power_setpoint(pm_gen,
+            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
     set_value!(component, :reactive_power_setpoint,
         _reactive_power_setpoint(pm_gen,
             _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
@@ -411,8 +424,8 @@ function make_renewable_nondispatch!(
     set_value!(component, :bus, bus_id)
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
     set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
+        _active_power_setpoint(pm_gen,
+            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
     set_value!(component, :reactive_power_setpoint,
         _reactive_power_setpoint(pm_gen,
             _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
@@ -739,7 +752,10 @@ function read_generation!(
 
     for (gen_key, gen_entry) in _sorted_pm_entries(data["gen"])
         pm_gen = merge(gen_entry,
-            Dict("voltage_regulating" => _gen_regulates_voltage(bus_types, gen_entry)))
+            Dict(
+                "voltage_regulating" => _gen_regulates_voltage(bus_types, gen_entry),
+                "swing_bus" => get(bus_types, Int(gen_entry["gen_bus"]), 1) == 3,
+            ))
         gen_name = String(_get_name(pm_gen))
         bus_id = get_bus_id(reg, Int(pm_gen["gen_bus"]))
         fuel = get(pm_gen, "fuel", "OTHER")

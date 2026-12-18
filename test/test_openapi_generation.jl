@@ -47,8 +47,12 @@ end
         )
         mbase = d["mbase"]
         base_conversion = sys_mbase / mbase
-        @test PFP.get_value(gen, :active_power_setpoint) ≈
-              d["pg"] * base_conversion * mbase
+        if data["bus"][d["gen_bus"]]["bus_type"] == 3
+            @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        else
+            @test PFP.get_value(gen, :active_power_setpoint) ≈
+                  d["pg"] * base_conversion * mbase
+        end
         if d["gen_bus"] in regulating_buses
             @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
         else
@@ -688,4 +692,78 @@ end
     doc = PFP.PC.read_document(path)
     @test length(PFP.PC.get_components(doc, "StandardLoad")) == 13
     @test length(PFP.PC.get_components(doc, "ThermalStandard")) == 7
+end
+
+@testset "a swing-bus machine carries no active power setpoint, whatever its generator type" begin
+    makers = (
+        ("ThermalStandard", PFP.make_thermal_generator!, Dict{String, Any}()),
+        ("HydroDispatch", PFP.make_hydro_dispatch!, Dict{String, Any}("type" => "ROR")),
+        ("HydroDispatch", PFP.make_hydro_reservoir!, Dict{String, Any}("type" => "HYDRO")),
+        ("RenewableDispatch", PFP.make_renewable_dispatch!,
+            Dict{String, Any}("type" => "WIND")),
+        ("RenewableNonDispatch", PFP.make_renewable_nondispatch!,
+            Dict{String, Any}("type" => "PV")),
+    )
+    for (type_name, maker, extra) in makers, swing in (true, false)
+        sys = PFP.OpenAPISystem(100.0)
+        reg = PFP.get_registry(sys)
+        bus = _register_test_bus!(sys)
+        d = Dict{String, Any}(
+            "mbase" => 100.0, "gen_status" => true, "pg" => 0.6, "qg" => 0.1,
+            "pmax" => 0.8, "pmin" => 0.0, "qmax" => 0.3, "qmin" => -0.3,
+            "swing_bus" => swing,
+        )
+        merge!(d, extra)
+        maker(sys, reg, bus, d, "g1", 100.0)
+        gen = only(PFP.get_components(sys, type_name))
+        if swing
+            @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        else
+            @test PFP.get_value(gen, :active_power_setpoint) ≈ 60.0
+        end
+        @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 10.0
+    end
+end
+
+@testset "only machines at a type-3 bus lose their active power setpoint" begin
+    sys = PFP.build_openapi_system(fourteen_bus_pm_data())
+    data = fourteen_bus_pm_data().data
+    swing_ids = Set(
+        PFP.get_value(_bus_component(sys, n), :id) for (n, b) in data["bus"] if
+        b["bus_type"] == 3
+    )
+    @test !isempty(swing_ids)
+    gens = PFP.get_components(sys, "ThermalStandard")
+    @test any(g -> PFP.get_value(g, :bus) in swing_ids, gens)
+    @test any(g -> !(PFP.get_value(g, :bus) in swing_ids), gens)
+    for gen in gens
+        if PFP.get_value(gen, :bus) in swing_ids
+            @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        else
+            @test PFP.get_value(gen, :active_power_setpoint) isa Real
+        end
+    end
+end
+
+@testset "an area-slack machine keeps its setpoint, the type-3 machine loses it" begin
+    pm_data =
+        PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_area_slack_variants.raw"))
+    sys = PFP.build_openapi_system(pm_data)
+    @test PFP.get_value(_bus_component(sys, 2), :bustype) == "SLACK"
+    @test isnothing(
+        PFP.get_value(_machine_at(sys, "ThermalStandard", 1),
+            :active_power_setpoint),
+    )
+    @test PFP.get_value(_machine_at(sys, "ThermalStandard", 2), :active_power_setpoint) ≈
+          30.0
+end
+
+@testset "an out-of-service machine at the type-3 bus has no setpoint either" begin
+    pm = PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_area_slack_variants.raw"))
+    only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 1)["gen_status"] = 0
+    sys = PFP.build_openapi_system(pm)
+    @test isnothing(
+        PFP.get_value(_machine_at(sys, "ThermalStandard", 1),
+            :active_power_setpoint),
+    )
 end
