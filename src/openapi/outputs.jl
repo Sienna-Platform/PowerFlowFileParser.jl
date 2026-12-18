@@ -30,7 +30,7 @@ const RECORDED_DATASETS = Dict{String, RecordedDatasetKind}(
 """
 The entries that list only the devices the case file solves for, with the subset of the
 component axis each one uses. Reactive power is solved for at the regulating generators and
-active power at the REF and SLACK generators, so the two lists differ.
+active power at the generators on the REF bus or an area slack bus, so the two lists differ.
 """
 const SUBSET_AXIS_ENTRIES = Dict{String, String}(
     "PowerFlowGeneratorReactivePower" => "reactive_power",

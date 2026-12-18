@@ -242,11 +242,19 @@ function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
            _regulates_voltage(gen)
 end
 
-const _SLACK_BUS_TYPES = (3, 5)
+"""
+The numbers of the buses that hold the system slack: the REF bus and every area slack
+(PSS/E ISW) bus. PowerModels marks an area slack bus with `"area_slack" => true` on a PV bus.
+"""
+function _slack_buses(data::Dict)
+    return Set{Int}(
+        Int(d["bus_i"]) for
+        d in values(data["bus"]) if Int(d["bus_type"]) == 3 || get(d, "area_slack", false)
+    )
+end
 
-function _gen_reports_active_power(bus_types::Dict{Int, Int}, gen::Dict)
-    return Bool(gen["gen_status"]) &&
-           get(bus_types, Int(gen["gen_bus"]), 1) in _SLACK_BUS_TYPES
+function _gen_reports_active_power(slack_buses::Set{Int}, gen::Dict)
+    return Bool(gen["gen_status"]) && Int(gen["gen_bus"]) in slack_buses
 end
 
 """

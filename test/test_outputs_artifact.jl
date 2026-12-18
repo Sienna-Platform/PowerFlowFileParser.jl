@@ -303,7 +303,8 @@ end
     @test ds.ids == [ids[1]]
 end
 
-@testset "Generators: values equal pg and qg per unit on the system base" begin
+@testset "Generators: values equal natural MW over the system base, not the device base" begin
+    # baseMVA is 50 and the MBASE values are 100 (bus 1) and 25 (bus 2).
     (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
     ids = _gen_ids_by_bus(sys)
     q = _by_id(_dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard"))
@@ -333,7 +334,7 @@ end
     pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
     pm.data["gen"][2]["regulated_bus_number"] = 3
     (sys, rec) =
-        @test_logs (:warn, r"regulates bus 3") match_mode = :any PFP._build_power_flow_case(
+        @test_logs (:warn, r"gen-2") match_mode = :any PFP._build_power_flow_case(
             pm,
         )
     ids = _gen_ids_by_bus(sys)
@@ -366,4 +367,51 @@ end
         PFP.RecordedDataset([999_999], ["nobody"], [0.0])
     @test_throws r"no ThermalStandard in the document" PFP._write_artifact(
         mktempdir(), sys, rec)
+end
+
+@testset "Generators: a reservoir hydro generator is recorded as a HydroDispatch" begin
+    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+    pm.data["gen"][2]["fuel"] = "HYDRO"
+    pm.data["gen"][2]["type"] = "HY"
+    (sys, rec) = PFP._build_power_flow_case(pm)
+    hydro = only(PFP.get_components(sys, "HydroDispatch"))
+    ds = _dataset(rec, "PowerFlowGeneratorReactivePower", "HydroDispatch")
+    @test ds.ids == [PFP.get_value(hydro, :id)]
+    @test !(
+        (
+            "PowerFlowGeneratorReactivePower", "HydroTurbine",
+        ) in keys(PFP.get_datasets(rec))
+    )
+end
+
+@testset "Generators: ACTIVSg2000.m parses with hydro generators" begin
+    (sys, rec) = PFP._build_power_flow_case(
+        PFP.PowerModelsData(joinpath(MATPOWER_DIR, "ACTIVSg2000.m")))
+    @test !isempty(PFP.get_components(sys, "HydroDispatch"))
+    @test haskey(
+        PFP.get_datasets(rec), ("PowerFlowGeneratorReactivePower", "HydroDispatch"))
+end
+
+@testset "Generators: an area slack generator is in the P and Q datasets" begin
+    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+    pm.data["bus"][2]["area_slack"] = true
+    pm.data["gen"][4]["gen_status"] = 1
+    (sys, rec) = PFP._build_power_flow_case(pm)
+    ids = _gen_ids_by_bus(sys)
+    p = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard").ids
+    q = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard").ids
+    @test Set(p) == Set([ids[1], ids[2]])
+    @test Set(q) == Set([ids[1], ids[2], ids[4]])
+end
+
+@testset "Generators: remote regulation logs one warning for all generators" begin
+    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+    pm.data["gen"][1]["regulated_bus_number"] = 3
+    pm.data["gen"][2]["regulated_bus_number"] = 3
+    @test_logs (:warn, r"2 generators regulate a bus other than their own") match_mode =
+        :any PFP._build_power_flow_case(pm)
+    logs = Test.collect_test_logs() do
+        PFP._build_power_flow_case(pm)
+    end
+    @test count(l -> occursin("regulate a bus other", l.message), logs[1]) == 1
 end
