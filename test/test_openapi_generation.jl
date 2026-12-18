@@ -618,7 +618,11 @@ end
 
 @testset "read_generation! requires a \"gen\" section" begin
     sys = PFP.OpenAPISystem(100.0)
-    @test_throws IS.DataFormatError PFP.read_generation!(sys, Dict{String, Any}())
+    @test_throws IS.DataFormatError PFP.read_generation!(
+        sys,
+        PFP.RecordedOutputs("matpower"),
+        Dict{String, Any}(),
+    )
 end
 
 @testset "read_generation! on a source with no \"storage\" section at all does not error" begin
@@ -626,7 +630,7 @@ end
     reg = PFP.get_registry(sys)
     _register_test_bus!(sys)
     data = Dict{String, Any}("gen" => Dict{String, Any}(), "bus" => Dict{String, Any}())
-    PFP.read_generation!(sys, data)
+    PFP.read_generation!(sys, PFP.RecordedOutputs("matpower"), data)
     @test isempty(PFP.get_components(sys, "ThermalStandard"))
 end
 

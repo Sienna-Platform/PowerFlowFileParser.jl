@@ -682,6 +682,44 @@ function _make_generator!(
 end
 
 """
+Record the solved power of a generator, in per unit on the system base, for the datasets it
+belongs to: reactive power when it regulates voltage, active power when it is at a REF or
+SLACK bus. A regulated bus other than the generator's own is not modeled in the outputs,
+so the generator is treated as regulating its own bus.
+"""
+function _record_generator_outputs!(
+    rec::RecordedOutputs,
+    reg::IdRegistry,
+    bus_types::Dict{Int, Int},
+    type_name::AbstractString,
+    gen_entry::Dict,
+    gen_name::AbstractString,
+)
+    regulates = _gen_regulates_voltage(bus_types, gen_entry)
+    reports_p = _gen_reports_active_power(bus_types, gen_entry)
+    if !(regulates || reports_p)
+        return
+    end
+    id = get_id(reg, type_name, gen_name)
+    if regulates
+        remote = Int(get(gen_entry, "regulated_bus_number", 0))
+        if !iszero(remote) && remote != Int(gen_entry["gen_bus"])
+            @warn "Generator $gen_name regulates bus $remote, not its own bus " *
+                  "$(gen_entry["gen_bus"]); its reactive power is recorded as regulating " *
+                  "its own bus"
+        end
+        record_output!(
+            rec, "PowerFlowGeneratorReactivePower", type_name, id, gen_name,
+            gen_entry["qg"])
+    end
+    if reports_p
+        record_output!(
+            rec, "PowerFlowGeneratorActivePower", type_name, id, gen_name, gen_entry["pg"])
+    end
+    return
+end
+
+"""
 Create one generator per `data["gen"]` entry and one storage device per
 `data["storage"]` entry.
 
@@ -690,7 +728,12 @@ injector components. `data["gen"]` must exist (mirrors `read_loads!`'s stance on
 `data["load"]`); `data["storage"]` is genuinely optional — plain Matpower cases never
 carry one — so its absence is not an error.
 """
-function read_generation!(sys::OpenAPISystem, data::Dict; kwargs...)
+function read_generation!(
+    sys::OpenAPISystem,
+    rec::RecordedOutputs,
+    data::Dict;
+    kwargs...,
+)
     if !haskey(data, "gen")
         throw(IS.DataFormatError("pm_data has no generators"))
     end
@@ -715,11 +758,13 @@ function read_generation!(sys::OpenAPISystem, data::Dict; kwargs...)
             sys, reg, records, used, type_name, bus_id, pm_gen, gen_name, sys_mbase,
             frequency,
         )
+            _record_generator_outputs!(rec, reg, bus_types, "Source", gen_entry, gen_name)
             record_source!(reg, "gen", gen_key)
             continue
         end
         _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
             sys_mbase)
+        _record_generator_outputs!(rec, reg, bus_types, type_name, gen_entry, gen_name)
         record_source!(reg, "gen", gen_key)
     end
     _report_unused_dynamics(records, used)

@@ -242,6 +242,13 @@ function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
            _regulates_voltage(gen)
 end
 
+const _SLACK_BUS_TYPES = (3, 5)
+
+function _gen_reports_active_power(bus_types::Dict{Int, Int}, gen::Dict)
+    return Bool(gen["gen_status"]) &&
+           get(bus_types, Int(gen["gen_bus"]), 1) in _SLACK_BUS_TYPES
+end
+
 """
 `ACBus.voltage_setpoint` by bus number: the target of every in-service device that regulates
 the bus, at the bus or from a remote terminal. The schema removed the device-level setpoints

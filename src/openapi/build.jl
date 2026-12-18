@@ -110,7 +110,7 @@ function _build_power_flow_case(
     read_loadzones!(sys, data; kwargs...)
     read_bus!(sys, rec, data; kwargs...)
     read_loads!(sys, data; kwargs...)
-    read_generation!(sys, data; kwargs...)
+    read_generation!(sys, rec, data; kwargs...)
     read_branches!(sys, rec, data; kwargs...)
     read_3w_transformers!(sys, data; kwargs...)
     read_switch_breaker!(sys, data; kwargs...)
@@ -188,7 +188,8 @@ anything is written: `pm_data` that is not in per unit (parsed with
 cover every component of its type.
 
 PowerFlows reads the artifact into the `PowerFlowData` of a system built from the returned
-document, on the case's MVA base, with `load_outputs!(data, dir, sys; injections = false)`.
+document, on the case's MVA base, with `load_outputs!`. The artifact holds the start state
+of the solve; `load_outputs!` takes no keyword for it.
 """
 function write_power_flow_case(dir::AbstractString, pm_data::PowerModelsData; kwargs...)
     if get(pm_data.data, "per_unit", false) != true

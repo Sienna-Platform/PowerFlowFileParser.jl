@@ -44,16 +44,22 @@ end
 @testset "Recording: Matpower case without solved columns" begin
     pm = PFP.PowerModelsData(joinpath(MATPOWER_DIR, "case5.m"))
     (_, rec) = PFP._build_power_flow_case(pm)
-    @test Set(keys(PFP.get_datasets(rec))) ==
-          Set([("PowerFlowVoltageMagnitude", "ACBus"), ("PowerFlowVoltageAngle", "ACBus")])
+    @test Set(keys(PFP.get_datasets(rec))) == Set([
+        ("PowerFlowVoltageMagnitude", "ACBus"), ("PowerFlowVoltageAngle", "ACBus"),
+        ("PowerFlowGeneratorReactivePower", "ThermalStandard"),
+        ("PowerFlowGeneratorActivePower", "ThermalStandard"),
+    ])
 end
 
 @testset "Recording: PSS/E star bus and unavailable bus" begin
     pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "case6_3w.raw"))
     (sys, rec) = PFP._build_power_flow_case(pm)
     @test PFP.get_source_type(rec) == "pti"
-    @test Set(keys(PFP.get_datasets(rec))) ==
-          Set([("PowerFlowVoltageMagnitude", "ACBus"), ("PowerFlowVoltageAngle", "ACBus")])
+    @test Set(entry for (entry, type) in keys(PFP.get_datasets(rec)) if type == "ACBus") ==
+          Set(["PowerFlowVoltageMagnitude", "PowerFlowVoltageAngle"])
+    @test !any(
+        startswith(entry, "PowerFlowBranch") for (entry, _) in keys(PFP.get_datasets(rec))
+    )
     star =
         PFP.get_value(only(PFP.get_components(sys, "ThreeWindingTransformer")), :star_bus)
     @test star in _dataset(rec, "PowerFlowVoltageAngle", "ACBus").ids
@@ -106,6 +112,8 @@ _read(reader, entry, type) =
     IS.read_dataset(Float64, reader, "model", PFP._dataset_name(entry, type))[1]
 _axis(reader, type) = IS.read_axis_data(reader, "model", type)
 
+_axis_suffix(entry) = isempty(PFP._axis_subset(entry)) ? "" : "__" * PFP._axis_subset(entry)
+
 # The fixture has three buses, two Lines (1-2 and 2-1) and two TwoWindingTransformers
 # (2-3 and 1-3, joining buses of different voltage).
 const SOLVED_MATPOWER_DATASETS = Set([
@@ -119,6 +127,8 @@ const SOLVED_MATPOWER_DATASETS = Set([
     "PowerFlowBranchActivePowerToFrom__TwoWindingTransformer",
     "PowerFlowBranchReactivePowerFromTo__TwoWindingTransformer",
     "PowerFlowBranchReactivePowerToFrom__TwoWindingTransformer",
+    "PowerFlowGeneratorActivePower__ThermalStandard",
+    "PowerFlowGeneratorReactivePower__ThermalStandard",
 ])
 
 @testset "Dataset name joins entry and component type" begin
@@ -147,7 +157,7 @@ end
     @test read(bundle_json, String) == read(expected_json, String)
     @test Set(IS.list_datasets(reader, "model")) == SOLVED_MATPOWER_DATASETS
     for ((entry, type), ds) in PFP.get_datasets(rec)
-        axis = _axis(reader, type)
+        axis = _axis(reader, type * _axis_suffix(entry))
         @test vec(IS.get_ids(axis)) == ds.ids
         @test vec(IS.get_labels(axis)) == ds.names
         @test _read(reader, entry, type) == reshape(ds.values, :, 1)
@@ -205,7 +215,9 @@ end
         reader = _reader(dir)
         model = only(IS.get_models(IS.get_document(reader)))
         @test IS.get_settings(model)["source_type"] == source_type
-        @test length(IS.list_datasets(reader, "model")) == 2
+        datasets = IS.list_datasets(reader, "model")
+        @test !any(startswith("PowerFlowBranch"), datasets)
+        @test length(datasets) == 4
         @test Set(vec(IS.get_ids(_axis(reader, "ACBus")))) == _doc_ids(system, "ACBus")
         uuid = IS.get_source_data_uuid(model)
         @test isfile(joinpath(dir, "system-$(uuid)", "system.json"))
@@ -261,4 +273,97 @@ end
     dir = mktempdir()
     @test_throws r"not in per unit" PFP.write_power_flow_case(dir, pm)
     @test !isfile(joinpath(dir, "outputs.json"))
+end
+
+const GENERATORS_MATPOWER = joinpath(@__DIR__, "fixtures", "matpower_generators.m")
+
+# Generator id by the number of its bus.
+function _gen_ids_by_bus(sys)
+    bus_number = Dict(
+        PFP.get_value(b, :id) => PFP.get_value(b, :number) for
+        b in PFP.get_components(sys, "ACBus")
+    )
+    return Dict(
+        bus_number[PFP.get_value(g, :bus)] => PFP.get_value(g, :id) for
+        g in PFP.get_components(sys, "ThermalStandard")
+    )
+end
+
+@testset "Generators: the Q dataset lists the regulating generators" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    ids = _gen_ids_by_bus(sys)
+    ds = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard")
+    @test Set(ds.ids) == Set([ids[1], ids[2]])
+end
+
+@testset "Generators: the P dataset lists only the REF and SLACK generators" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    ids = _gen_ids_by_bus(sys)
+    ds = _dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard")
+    @test ds.ids == [ids[1]]
+end
+
+@testset "Generators: values equal pg and qg per unit on the system base" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    ids = _gen_ids_by_bus(sys)
+    q = _by_id(_dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard"))
+    p = _by_id(_dataset(rec, "PowerFlowGeneratorActivePower", "ThermalStandard"))
+    @test p[ids[1]] ≈ 60.5 / 50.0
+    @test q[ids[1]] ≈ 16.0 / 50.0
+    @test q[ids[2]] ≈ 5.0 / 50.0
+end
+
+@testset "Generators: a non-regulating or out-of-service generator is in neither dataset" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    ids = _gen_ids_by_bus(sys)
+    for entry in
+        ("PowerFlowGeneratorReactivePower", "PowerFlowGeneratorActivePower")
+        ds = _dataset(rec, entry, "ThermalStandard")
+        @test !(ids[3] in ds.ids)
+        @test !(ids[4] in ds.ids)
+    end
+    pq_gen = only(
+        g for g in PFP.get_components(sys, "ThermalStandard") if
+        PFP.get_value(g, :id) == ids[3]
+    )
+    @test PFP.get_value(pq_gen, :reactive_power_setpoint) ≈ 2.0
+end
+
+@testset "Generators: an IREG naming another bus warns and regulates its own bus" begin
+    pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
+    pm.data["gen"][2]["regulated_bus_number"] = 3
+    (sys, rec) =
+        @test_logs (:warn, r"regulates bus 3") match_mode = :any PFP._build_power_flow_case(
+            pm,
+        )
+    ids = _gen_ids_by_bus(sys)
+    @test ids[2] in _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard").ids
+end
+
+@testset "Generators: the artifact passes the power convention" begin
+    dir = mktempdir()
+    PFP.write_power_flow_case(dir, GENERATORS_MATPOWER)
+    reader = _reader(dir)
+    model = only(IS.get_models(IS.get_document(reader)))
+    names = Set(IS.get_name.(IS.get_datasets(model)))
+    @test "PowerFlowGeneratorReactivePower__ThermalStandard" in names
+    @test "PowerFlowGeneratorActivePower__ThermalStandard" in names
+    q_axis = _axis(reader, "ThermalStandard__reactive_power")
+    p_axis = _axis(reader, "ThermalStandard__active_power")
+    @test length(vec(IS.get_ids(q_axis))) == 2
+    @test length(vec(IS.get_ids(p_axis))) == 1
+end
+
+@testset "Generators: the generator entries must list each device once" begin
+    (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER))
+    ds = _dataset(rec, "PowerFlowGeneratorReactivePower", "ThermalStandard")
+    PFP.record_output!(
+        rec, "PowerFlowGeneratorReactivePower", "ThermalStandard",
+        ds.ids[1], ds.names[1], 0.0,
+    )
+    @test_throws r"more than one value" PFP._write_artifact(mktempdir(), sys, rec)
+    PFP.get_datasets(rec)[("PowerFlowGeneratorReactivePower", "ThermalStandard")] =
+        PFP.RecordedDataset([999_999], ["nobody"], [0.0])
+    @test_throws r"no ThermalStandard in the document" PFP._write_artifact(
+        mktempdir(), sys, rec)
 end
