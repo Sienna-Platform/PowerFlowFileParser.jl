@@ -333,3 +333,59 @@ end
         end
     end
 end
+
+"""The 14-bus fixture and its generator at PV bus 110, whose limits a test rewrites."""
+function _fourteen_bus_pm_with_pv_machine()
+    pm = fourteen_bus_pm_data()
+    gen = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 110)
+    return pm, gen
+end
+
+function _acbus(sys, number::Int)
+    return only(
+        b for b in PFP.get_components(sys, "ACBus") if PFP.get_value(b, :number) == number
+    )
+end
+
+@testset "a machine with qmin == qmax does not regulate" begin
+    pm, gen = _fourteen_bus_pm_with_pv_machine()
+    gen["qmin"] = 0.5
+    gen["qmax"] = 0.5
+    @test !PFP._regulates_voltage(gen)
+    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
+    sys = PFP.build_openapi_system(pm)
+    @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+    @test PFP.get_value(_acbus(sys, 110), :bustype) == "PV"
+end
+
+@testset "a machine with qmax < qmin does not regulate and parses" begin
+    pm, gen = _fourteen_bus_pm_with_pv_machine()
+    gen["qmin"] = 0.5
+    gen["qmax"] = -0.5
+    @test !PFP._regulates_voltage(gen)
+    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
+    sys = PFP.build_openapi_system(pm)
+    @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+end
+
+@testset "a machine with a non-finite limit does not regulate" begin
+    for (qmin, qmax) in ((-Inf, 0.5), (-0.5, Inf), (-Inf, Inf), (NaN, 0.5), (-0.5, NaN))
+        pm, gen = _fourteen_bus_pm_with_pv_machine()
+        gen["qmin"] = qmin
+        gen["qmax"] = qmax
+        @test !PFP._regulates_voltage(gen)
+        @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
+    end
+end
+
+@testset "a machine with qmax > qmin and WMOD 0 regulates" begin
+    pm, gen = _fourteen_bus_pm_with_pv_machine()
+    gen["m_control_mode"] = 0
+    gen["qmin"] = -0.5
+    gen["qmax"] = 0.5
+    gen["vg"] = 1.03
+    @test PFP._regulates_voltage(gen)
+    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0, 110 => 1.03)
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.03
+end

@@ -120,6 +120,52 @@ end
     @test PFP.get_value(conds["sc2"], :reactive_power_setpoint) ≈ 10.0
 end
 
+"""The 14-bus system with `fields` (system per unit) written over the pm dict entry of its
+generator at PV bus 110."""
+function _fourteen_bus_system_with_pv_machine(fields::Pair...)
+    pm = fourteen_bus_pm_data()
+    gen = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 110)
+    merge!(gen, Dict{String, Any}(fields...))
+    return PFP.build_openapi_system(pm)
+end
+
+function _machine_at(sys, type_name::AbstractString, number::Int)
+    bus_id = PFP.get_value(_bus_component(sys, number), :id)
+    return only(
+        g for g in PFP.get_components(sys, type_name) if PFP.get_value(g, :bus) == bus_id
+    )
+end
+
+@testset "a machine with qmin == qmax does not regulate: QG stays its reactive power setpoint" begin
+    sys = _fourteen_bus_system_with_pv_machine("qmin" => 0.5, "qmax" => 0.5)
+    gen = _machine_at(sys, "ThermalStandard", 110)
+    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 2708.623
+    @test _matches_nt(PFP.get_value(gen, :reactive_power_limits), (min = 50.0, max = 50.0))
+end
+
+@testset "a machine with qmax < qmin does not regulate and parses: QG stays its setpoint" begin
+    sys = _fourteen_bus_system_with_pv_machine("qmin" => 0.5, "qmax" => -0.5)
+    gen = _machine_at(sys, "ThermalStandard", 110)
+    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 2708.623
+    @test _matches_nt(PFP.get_value(gen, :reactive_power_limits), (min = 50.0, max = -50.0))
+end
+
+@testset "a synchronous condenser with qmin == qmax gets control_mode FIXED" begin
+    sys = _fourteen_bus_system_with_pv_machine(
+        "qmin" => 0.5, "qmax" => 0.5, "fuel" => "SYNC_COND", "type" => "SYNC_COND",
+    )
+    condenser = _machine_at(sys, "SynchronousCondenser", 110)
+    @test PFP.get_value(condenser, :control_mode) == "FIXED"
+    @test PFP.get_value(condenser, :reactive_power_setpoint) ≈ 2708.623
+
+    sys = _fourteen_bus_system_with_pv_machine(
+        "qmin" => -0.5, "qmax" => 0.5, "fuel" => "SYNC_COND", "type" => "SYNC_COND",
+    )
+    condenser = _machine_at(sys, "SynchronousCondenser", 110)
+    @test PFP.get_value(condenser, :control_mode) == "VOLTAGE"
+    @test isnothing(PFP.get_value(condenser, :reactive_power_setpoint))
+end
+
 @testset "ThermalStandard fields are per-unit-on-own-mbase under COMPONENT_BASE, mbase != sys_mbase" begin
     # sys_mbase=100, mbase=50: every 14-bus generator states mbase == sys_mbase (see this
     # file's header), so COMPONENT_BASE's own-base division is only distinguishable from the

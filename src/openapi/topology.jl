@@ -224,11 +224,19 @@ function _setpoint_bus(bus_types::Dict{Int, Int}, remote::Int, own::Int)
 end
 
 # PSS/E WMOD 2 (fixed Q from WPF) and 3 (fixed power factor) renewables leave the bus voltage
-# floating. MATPOWER generators carry no `m_control_mode` and regulate.
+# floating. MATPOWER generators carry no `m_control_mode`.
 const _NON_REGULATING_MACHINE_MODES = (2, 3)
 
+# A machine whose reactive power cannot move holds its QG and leaves the bus voltage floating.
+function _has_reactive_power_range(gen::Dict)
+    qmin = gen["qmin"]
+    qmax = gen["qmax"]
+    return isfinite(qmin) && isfinite(qmax) && qmax > qmin
+end
+
 function _regulates_voltage(gen::Dict)
-    return !(Int(get(gen, "m_control_mode", 0)) in _NON_REGULATING_MACHINE_MODES)
+    return !(Int(get(gen, "m_control_mode", 0)) in _NON_REGULATING_MACHINE_MODES) &&
+           _has_reactive_power_range(gen)
 end
 
 function _bus_types(data::Dict)
@@ -262,9 +270,10 @@ end
 the bus, at the bus or from a remote terminal. The schema removed the device-level setpoints
 (generator `VS`, FACTS `VSET`, VSC AC voltage setpoint), so each lands here.
 
-- A generator regulates when it is in service, its own bus is PV or slack, and its machine
-  control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3. It regulates
-  `regulated_bus_number`, or its own bus for `0`, to `vg`.
+- A generator regulates when it is in service, its own bus is PV or slack, its machine
+  control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3, and it has a reactive power
+  range (`qmax` greater than `qmin`, both finite). It regulates `regulated_bus_number`, or
+  its own bus for `0`, to `vg`.
 - A FACTS device in normal mode regulates `regulated_bus_number`, or its sending end bus, to
   `voltage_setpoint`.
 - A VSC converter under AC voltage control regulates `regulated_bus_number_from`/`_to`, or
