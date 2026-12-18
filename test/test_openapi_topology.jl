@@ -408,17 +408,26 @@ function _build_error(pm)
     end
 end
 
-"""The 14-bus fixture with each `old => new` applied once, after checking `old` is there."""
-function _edited_fourteen_bus(edits::Pair{String, String}...)
-    raw = read_fixture(FOURTEEN_BUS_FIXTURE)
+"""The RAW file `source` with each `old => new` applied once, after checking `old` is there."""
+function _edited_raw(source::AbstractString, edits::Pair{String, String}...)
+    raw = read_fixture(source)
     for (old, new) in edits
         @test count(old, raw) == 1
         raw = replace(raw, old => new)
     end
-    path = joinpath(mktempdir(), "fourteen_bus.raw")
+    path = joinpath(mktempdir(), basename(source))
     write(path, raw)
     return PFP.PowerModelsData(path)
 end
+
+"""The 14-bus fixture with each `old => new` applied once, after checking `old` is there."""
+_edited_fourteen_bus(edits::Pair{String, String}...) =
+    _edited_raw(FOURTEEN_BUS_FIXTURE, edits...)
+
+const VSC_LINE_FIXTURE = joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line.raw")
+
+# The from converter of VSCLINE1, at bus 1, under AC voltage control with VSREG 0.
+const VSC_FROM_CONVERTER = "     1, 1, 1, 150.000,1.00000,1000.0000,1.5000,  0.00, 250.00, 1000.00,0.5000, 100.00,-100.00,   0,"
 
 @testset "two local machines with different VS" begin
     pm = fourteen_bus_pm_data()
@@ -429,8 +438,8 @@ end
     @test string(err) == string(
         IS.DataFormatError(
             "Bus 101 is regulated to two different voltages: " *
-            "generator 'generator-101-1' at bus 101 (regulated bus 0) asks for 1.02 pu, " *
-            "generator 'generator-101-2' at bus 101 (regulated bus 0) asks for 1.03 pu",
+            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.02 pu, " *
+            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu",
         ),
     )
 end
@@ -463,7 +472,7 @@ end
     @test string(err) == string(
         IS.DataFormatError(
             "Bus 101 is regulated to two different voltages: " *
-            "generator 'generator-101-1' at bus 101 (regulated bus 0) asks for 1.0 pu, " *
+            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.0 pu, " *
             "generator 'generator-110-1' at bus 110 (regulated bus 101) asks for 1.02 pu",
         ),
     )
@@ -478,8 +487,8 @@ end
     @test string(err) == string(
         IS.DataFormatError(
             "Bus 108 is regulated to two different voltages: " *
-            "generator 'generator-108-1' at bus 108 (regulated bus 0) asks for 1.01 pu, " *
-            "FACTS device 'FACTS      1' at bus 108 (regulated bus 0) asks for 1.0 pu",
+            "generator 'generator-108-1' at bus 108 (regulated bus 108) asks for 1.01 pu, " *
+            "FACTS device 'FACTS      1' at bus 108 (regulated bus 108) asks for 1.0 pu",
         ),
     )
 end
@@ -497,27 +506,225 @@ end
     @test string(err) == string(
         IS.DataFormatError(
             "Bus 1 is regulated to two different voltages: " *
-            "generator 'generator-1-1' at bus 1 (regulated bus 0) asks for 1.0 pu, " *
-            "from converter of VSC line 'VSCLINE1' at bus 1 (regulated bus 0) asks for 1.05 pu",
+            "generator 'generator-1-1' at bus 1 (regulated bus 1) asks for 1.0 pu, " *
+            "from converter of VSC line 'VSCLINE1' at bus 1 (regulated bus 1) asks for 1.05 pu",
         ),
     )
 end
 
-@testset "test cases with converters that disagree with their bus do not build" begin
-    # In case25_v35_savnwb the converter's regulated bus 3008 is not a bus of the case, so
-    # its setpoint falls back to its own bus 213.
+@testset "VS values that differ in the last bit conflict" begin
+    pm = fourteen_bus_pm_data()
+    _fourteen_bus_machine(pm, 101, "1")["vg"] = 1.0
+    _fourteen_bus_machine(pm, 101, "2")["vg"] = nextfloat(1.0)
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
+            "Bus 101 is regulated to two different voltages: " *
+            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.0 pu, " *
+            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for " *
+            "$(nextfloat(1.0)) pu",
+        ),
+    )
+end
+
+@testset "two machines with the same VS do not conflict" begin
+    pm = fourteen_bus_pm_data()
+    _fourteen_bus_machine(pm, 101, "1")["vg"] = 1.0
+    _fourteen_bus_machine(pm, 101, "2")["vg"] = 1.0
+    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0, 110 => 1.0)
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
+end
+
+"""The message of the error for `device`, whose regulated bus `number` is not in the case."""
+function _missing_regulated_bus_message(device::String, number::Int)
+    return string(
+        IS.DataFormatError("$device regulates bus $number, which is not a bus of the case"),
+    )
+end
+
+@testset "a regulating machine whose regulated bus is not in the case is an error" begin
+    pm = fourteen_bus_pm_data()
+    _fourteen_bus_machine(pm, 110, "1")["regulated_bus_number"] = 99999
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) ==
+          _missing_regulated_bus_message("generator 'generator-110-1' at bus 110", 99999)
+end
+
+@testset "a FACTS device whose regulated bus is not in the case is an error" begin
+    pm = fourteen_bus_pm_data()
+    only(values(pm.data["facts"]))["regulated_bus_number"] = 99999
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) ==
+          _missing_regulated_bus_message("FACTS device 'FACTS      1' at bus 108", 99999)
+end
+
+@testset "a VSC converter whose regulated bus is not in the case is an error" begin
+    pm = _edited_raw(
+        VSC_LINE_FIXTURE,
+        VSC_FROM_CONVERTER => replace(VSC_FROM_CONVERTER, r"   0,$" => "  99,"),
+    )
+    @test only(values(pm.data["vscline"]))["regulated_bus_number_from"] == 99
+    err = _build_error(pm)
+    @test err isa IS.DataFormatError
+    @test string(err) ==
+          _missing_regulated_bus_message(
+        "from converter of VSC line 'VSCLINE1' at bus 1",
+        99,
+    )
+end
+
+@testset "a regulated bus of the case, or zero, is not an error" begin
+    pm = fourteen_bus_pm_data()
+    _fourteen_bus_machine(pm, 110, "1")["regulated_bus_number"] = 104
+    facts = only(values(pm.data["facts"]))
+    @test iszero(facts["regulated_bus_number"])
+    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 104 => 1.0, 108 => 1.0)
+    sys = PFP.build_openapi_system(pm)
+    remote = Dict(
+        PFP.get_value(g, :name) => PFP.get_value(g, :remote_regulated_bus) for
+        g in PFP.get_components(sys, "ThermalStandard")
+    )
+    @test remote["generator-110-1"] == PFP.get_value(_acbus(sys, 104), :id)
+    @test isnothing(remote["generator-108-1"])
+    @test isnothing(
+        PFP.get_value(only(PFP.get_components(sys, "FACTSControlDevice")),
+            :remote_regulated_bus),
+    )
+end
+
+const MISSING_REGULATED_BUS_WARNING = "Regulated bus 99999 is not a bus of the case. The device is taken to regulate its own bus."
+
+@testset "a builder takes a missing regulated bus as the own bus, with a warning" begin
+    sys = PFP.build_openapi_system(fourteen_bus_pm_data())
+    reg = PFP.get_registry(sys)
+    own = PFP.get_bus_id(reg, 110)
+    @test isnothing(PFP._remote_regulated_bus(reg, 0, own))
+    @test isnothing(PFP._remote_regulated_bus(reg, 110, own))
+    @test PFP._remote_regulated_bus(reg, 104, own) == PFP.get_bus_id(reg, 104)
+    @test isnothing(
+        @test_logs (:warn, MISSING_REGULATED_BUS_WARNING) PFP._remote_regulated_bus(
+            reg, 99999, own,
+        )
+    )
+end
+
+"""`build_openapi_system(pm)`, after checking it warns that regulated bus 99999 is missing."""
+function _build_with_missing_bus_warning(pm)
+    return @test_logs (:warn, MISSING_REGULATED_BUS_WARNING) match_mode = :any PFP.build_openapi_system(
+        pm,
+    )
+end
+
+"""The `field` of the `type_name` component called `name`."""
+function _component_value(sys, type_name::String, name::String, field::Symbol)
+    component = only(
+        c for c in PFP.get_components(sys, type_name) if PFP.get_value(c, :name) == name
+    )
+    return PFP.get_value(component, field)
+end
+
+@testset "a machine that does not regulate keeps its own bus for a missing regulated bus" begin
+    # Bus 102 is PQ; bus 110 is PV, and its only machine regulates it until edited.
+    for (kind, bus, fields, setpoints) in (
+        ("at a PQ bus", 102, Dict{String, Any}(), Dict(101 => 1.0, 108 => 1.0, 110 => 1.0)),
+        ("with WMOD 2", 110, Dict{String, Any}("m_control_mode" => 2),
+            Dict(101 => 1.0, 108 => 1.0)),
+        ("with WMOD 3", 110, Dict{String, Any}("m_control_mode" => 3),
+            Dict(101 => 1.0, 108 => 1.0)),
+        ("with no reactive power range", 110,
+            Dict{String, Any}("qmin" => 0.5, "qmax" => 0.5), Dict(101 => 1.0, 108 => 1.0)),
+        ("out of service", 110, Dict{String, Any}("gen_status" => 0),
+            Dict(101 => 1.0, 108 => 1.0)),
+    )
+        @testset "$kind" begin
+            pm = fourteen_bus_pm_data()
+            machine = _fourteen_bus_machine(pm, bus, "1")
+            machine["regulated_bus_number"] = 99999
+            merge!(machine, fields)
+            @test !PFP._gen_regulates_voltage(PFP._bus_types(pm.data), machine)
+            @test PFP._bus_voltage_setpoints(pm.data) == setpoints
+            sys = _build_with_missing_bus_warning(pm)
+            @test isnothing(
+                _component_value(
+                    sys, "ThermalStandard", "generator-$bus-1", :remote_regulated_bus,
+                ),
+            )
+        end
+    end
+end
+
+@testset "a FACTS device that does not regulate keeps its own bus for a missing regulated bus" begin
+    # MODE 0 parses as out of service; MODE 2 bypasses the series link.
+    for (kind, fields) in (
+        ("out of service", Dict{String, Any}("control_mode" => 0, "available" => false)),
+        ("bypassed", Dict{String, Any}("control_mode" => 2)),
+    )
+        @testset "$kind" begin
+            pm = fourteen_bus_pm_data()
+            facts = only(values(pm.data["facts"]))
+            facts["regulated_bus_number"] = 99999
+            merge!(facts, fields)
+            @test PFP._bus_voltage_setpoints(pm.data) ==
+                  Dict(101 => 1.0, 108 => 1.0, 110 => 1.0)
+            sys = _build_with_missing_bus_warning(pm)
+            device = only(PFP.get_components(sys, "FACTSControlDevice"))
+            @test PFP.get_value(device, :available) == Bool(facts["available"])
+            @test isnothing(PFP.get_value(device, :remote_regulated_bus))
+        end
+    end
+end
+
+@testset "a VSC converter that does not regulate keeps its own bus for a missing regulated bus" begin
+    missing_bus = VSC_FROM_CONVERTER => replace(VSC_FROM_CONVERTER, r"   0,$" => "99999,")
+    power_factor = replace(last(missing_bus), "     1, 1, 1," => "     1, 1, 2,")
+    out_of_service = "'VSCLINE1    ', 1, 0.0000," => "'VSCLINE1    ', 0, 0.0000,"
+    for (kind, edits, available, ac_control) in (
+        ("under power factor control", (VSC_FROM_CONVERTER => power_factor,), true,
+            "AC_POWER_FACTOR"),
+        ("out of service", (missing_bus, out_of_service), false, "AC_VOLTAGE"),
+    )
+        @testset "$kind" begin
+            pm = _edited_raw(VSC_LINE_FIXTURE, edits...)
+            @test only(values(pm.data["vscline"]))["regulated_bus_number_from"] == 99999
+            sys = _build_with_missing_bus_warning(pm)
+            line = only(PFP.get_components(sys, "TwoTerminalVSCLine"))
+            @test PFP.get_value(line, :available) == available
+            @test PFP.get_value(line, :ac_control_from) == ac_control
+            @test isnothing(PFP.get_value(line, :remote_regulated_bus_from))
+        end
+    end
+end
+
+@testset "a switched shunt whose regulated bus is not in the case warns" begin
+    pm = fourteen_bus_pm_data()
+    shunt = last(first(PFP._sorted_pm_entries(pm.data["switched_shunt"])))
+    shunt["regulated_bus_number"] = 99999
+    sys = @test_logs (:warn, r"99999") match_mode = :any PFP.build_openapi_system(pm)
+    shunt_bus = PFP.get_bus_id(PFP.get_registry(sys), Int(shunt["shunt_bus"]))
+    admittance = only(
+        a for a in PFP.get_components(sys, "SwitchedAdmittance") if
+        PFP.get_value(a, :bus) == shunt_bus
+    )
+    @test isnothing(PFP.get_value(admittance, :remote_regulated_bus))
+end
+
+@testset "test cases with a conflict or a missing regulated bus do not build" begin
     for (file, message) in (
         (
             "frankenstein_70.raw",
             "Bus 1008 is regulated to two different voltages: " *
-            "FACTS device '2' at bus 1008 (regulated bus 0) asks for 1.03376 pu, " *
-            "to converter of VSC line 'VSCDC Ln 1' at bus 1008 (regulated bus 0) asks for 1.021 pu",
+            "FACTS device '2' at bus 1008 (regulated bus 1008) asks for 1.03376 pu, " *
+            "to converter of VSC line 'VSCDC Ln 1' at bus 1008 (regulated bus 1008) " *
+            "asks for 1.021 pu",
         ),
         (
             "case25_v35_savnwb.raw",
-            "Bus 213 is regulated to two different voltages: " *
-            "generator 'generator-213-1' at bus 213 (regulated bus 0) asks for 1.01558 pu, " *
-            "to converter of VSC line 'VDCLINE1' at bus 213 (regulated bus 3008) asks for 0.99 pu",
+            "FACTS device 'FACTS_DVCE_1' at bus 220 regulates bus 153, " *
+            "which is not a bus of the case",
         ),
     )
         err = _build_error(PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, file)))

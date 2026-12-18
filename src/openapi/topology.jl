@@ -225,22 +225,53 @@ function _add_voltage_setpoint!(
 end
 
 """
-How a voltage conflict names a regulating device: its kind, name and bus, and the regulated
-bus number of the file (`0` for its own bus).
+How an error names a device that can regulate a bus voltage: its kind, name and bus.
 """
-function _regulating_device_label(kind::String, d::Dict, bus::Int, regulated_bus::Int)
-    return "$kind '$(strip(_get_pm_dict_name(d)))' at bus $bus (regulated bus $regulated_bus)"
+function _regulating_device_label(kind::String, d::Dict, bus::Int)
+    return "$kind '$(strip(_get_pm_dict_name(d)))' at bus $bus"
 end
 
 """
-Bus number that receives a device's voltage setpoint: `remote` when it is a bus of the case,
-else `own`. Mirrors `_remote_regulated_bus`, which already warns once per device.
+Bus number that receives the voltage setpoint of `device`, at bus `own`: `regulated_bus`, or
+`own` when it is `0`. A nonzero `regulated_bus` that is not a bus of the case throws an
+`IS.DataFormatError` naming the device.
 """
-function _setpoint_bus(bus_types::Dict{Int, Int}, remote::Int, own::Int)
-    if iszero(remote) || !haskey(bus_types, remote)
+function _setpoint_bus(
+    bus_types::Dict{Int, Int},
+    regulated_bus::Int,
+    own::Int,
+    device::String,
+)
+    if iszero(regulated_bus)
         return own
     end
-    return remote
+    if !haskey(bus_types, regulated_bus)
+        throw(
+            IS.DataFormatError(
+                "$device regulates bus $regulated_bus, which is not a bus of the case",
+            ),
+        )
+    end
+    return regulated_bus
+end
+
+"""
+Record the voltage setpoint `value` of a device of `kind` at `bus` on the bus it regulates.
+A voltage conflict names the device by its `_regulating_device_label` and that bus.
+"""
+function _add_device_voltage_setpoint!(
+    setpoints::Dict{Int, _RegulatedVoltage},
+    bus_types::Dict{Int, Int},
+    kind::String,
+    d::Dict,
+    bus::Int,
+    regulated_bus::Int,
+    value::Real,
+)
+    device = _regulating_device_label(kind, d, bus)
+    target = _setpoint_bus(bus_types, regulated_bus, bus, device)
+    _add_voltage_setpoint!(setpoints, target, value, "$device (regulated bus $target)")
+    return
 end
 
 # PSS/E WMOD 2 (fixed Q from WPF) and 3 (fixed power factor) renewables leave the bus voltage
@@ -302,9 +333,9 @@ the bus, at the bus or from a remote terminal. The schema removed the device-lev
 The parser resolves each regulated bus number, PSS/E `NREG` included, to the node-bus the
 device regulates (see `_nb_regulated_bus`).
 
-A regulated bus number that is not a bus of the case falls back to the device's own bus, as
-the component builders do.
-
+A device that writes a setpoint and names a regulated bus that is not a bus of the case
+throws an `IS.DataFormatError` (see `_setpoint_bus`). Every other device keeps the warning
+and the own bus of `_remote_regulated_bus` when it is built.
 A remote target takes the setpoint whatever its type and whatever its own machines regulate.
 Two devices that ask one bus for different values throw an `IS.DataFormatError` (see
 `_add_voltage_setpoint!`).
@@ -313,29 +344,21 @@ function _bus_voltage_setpoints(data::Dict)
     setpoints = Dict{Int, _RegulatedVoltage}()
     bus_types = _bus_types(data)
     for (_, d) in _sorted_pm_entries(get(data, "gen", Dict{String, Any}()))
-        gen_bus = Int(d["gen_bus"])
         if !_gen_regulates_voltage(bus_types, d)
             continue
         end
-        regulated_bus = Int(get(d, "regulated_bus_number", 0))
-        _add_voltage_setpoint!(
-            setpoints,
-            _setpoint_bus(bus_types, regulated_bus, gen_bus),
-            d["vg"],
-            _regulating_device_label("generator", d, gen_bus, regulated_bus),
+        _add_device_voltage_setpoint!(
+            setpoints, bus_types, "generator", d, Int(d["gen_bus"]),
+            Int(get(d, "regulated_bus_number", 0)), d["vg"],
         )
     end
     for (_, d) in _sorted_pm_entries(get(data, "facts", Dict{String, Any}()))
         if !Bool(d["available"]) || _facts_control_mode(Int(d["control_mode"])) != "NML"
             continue
         end
-        facts_bus = Int(d["bus"])
-        regulated_bus = Int(get(d, "regulated_bus_number", 0))
-        _add_voltage_setpoint!(
-            setpoints,
-            _setpoint_bus(bus_types, regulated_bus, facts_bus),
-            d["voltage_setpoint"],
-            _regulating_device_label("FACTS device", d, facts_bus, regulated_bus),
+        _add_device_voltage_setpoint!(
+            setpoints, bus_types, "FACTS device", d, Int(d["bus"]),
+            Int(get(d, "regulated_bus_number", 0)), d["voltage_setpoint"],
         )
     end
     for (_, d) in _sorted_pm_entries(get(data, "vscline", Dict{String, Any}()))
@@ -346,15 +369,9 @@ function _bus_voltage_setpoints(data::Dict)
             if !d["ac_voltage_control_$side"]
                 continue
             end
-            converter_bus = Int(d[terminal])
-            regulated_bus = Int(get(d, "regulated_bus_number_$side", 0))
-            _add_voltage_setpoint!(
-                setpoints,
-                _setpoint_bus(bus_types, regulated_bus, converter_bus),
-                d["ac_setpoint_$side"],
-                _regulating_device_label(
-                    "$side converter of VSC line", d, converter_bus, regulated_bus,
-                ),
+            _add_device_voltage_setpoint!(
+                setpoints, bus_types, "$side converter of VSC line", d, Int(d[terminal]),
+                Int(get(d, "regulated_bus_number_$side", 0)), d["ac_setpoint_$side"],
             )
         end
     end

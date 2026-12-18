@@ -725,7 +725,7 @@ end
 
 @testset "v34 and v35 generators keep IREG and RMPCT" begin
     # Generator record columns of IREG and RMPCT. v35 inserts NREG after IREG, which
-    # moves RMPCT one column to the right. Bus 3 of the v34 fixture already holds 1.0 from
+    # moves RMPCT one column to the right. Bus 3 of the v34 fixture already holds 1.025 from
     # its FACTS device and VSC converter, so the machine there regulates PQ bus 302.
     for (fixture, rmpct_col, regulated_bus) in
         (("synthetic_v34_full.raw", 16, 302), ("v35_off_area_load.raw", 17, 3))
