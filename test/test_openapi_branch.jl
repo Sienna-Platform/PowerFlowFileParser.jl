@@ -320,6 +320,20 @@ function _control_test_circuit(d::Dict; power_units = "COMPONENT_BASE")
     return only(PFP.get_components(sys, "TransformerCircuit"))
 end
 
+@testset "TransformerCircuit: enabled voltage control needs a controlled bus" begin
+    @test_throws r"Transformer test_xfmr winding 1 .*COD1 = 1.*CONT1 = 0" _control_test_circuit(
+        Dict{String, Any}("COD1" => 1),
+    )
+    @test_throws r"CONT1 = 0" _control_test_circuit(
+        Dict{String, Any}("COD1" => 1, "CONT1" => 0),
+    )
+    disabled = _control_test_circuit(Dict{String, Any}("COD1" => -1))
+    @test PFP.get_value(disabled, :control_objective) == "VOLTAGE_DISABLED"
+    @test isnothing(PFP.get_value(disabled, :regulated_bus))
+    enabled = _control_test_circuit(Dict{String, Any}("COD1" => 1, "CONT1" => 2))
+    @test !isnothing(PFP.get_value(enabled, :regulated_bus))
+end
+
 const _BAND_FIELDS = (
     :tap_ratio_limits, :phase_angle_limits, :controlled_voltage_limits,
     :controlled_reactive_power_flow_limits, :controlled_active_power_flow_limits,
@@ -389,8 +403,8 @@ end
     # COD1 = 1 with the target columns omitted: 0.9/1.1 is the right voltage default.
     v_omitted = _control_test_circuit(
         Dict{String, Any}(
-            "COD1" => 1, "RMI1" => 0.9, "RMA1" => 1.1, "VMI1" => 0.9, "VMA1" => 1.1,
-            "RM_PRESENT1" => false, "VM_PRESENT1" => false,
+            "COD1" => 1, "CONT1" => 2, "RMI1" => 0.9, "RMA1" => 1.1, "VMI1" => 0.9,
+            "VMA1" => 1.1, "RM_PRESENT1" => false, "VM_PRESENT1" => false,
         ),
     )
     @test _matches_nt(

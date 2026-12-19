@@ -226,8 +226,10 @@ controls DC voltage, or on `sys_mbase` when it controls DC power; each lands on 
 field its mode selects, `dc_voltage_setpoint_*` (kV) or `dc_power_setpoint_*` (MW), and the
 other stays absent. Likewise `ac_setpoint_from`/`to` lands on `power_factor_setpoint_*`
 under power factor control. Under AC voltage control the setpoint is the regulated bus's
-`ACBus.voltage_setpoint` (see `_bus_voltage_setpoints`), not a converter field. The schema
-keeps HVDC voltages in kV, so a DC voltage setpoint is multiplied by `rated_dc_voltage`.
+`ACBus.voltage_setpoint` (see `_bus_voltage_setpoints`), not a converter field; the bus
+receives it for an out-of-service line too, unless an in-service device already set it.
+The schema keeps HVDC voltages in kV, so a DC voltage setpoint is multiplied by
+`rated_dc_voltage`.
 
 `psse.jl` also captures each converter's own AC bus base kV as `base_voltage_from`/
 `base_voltage_to`, threaded onto the document as `rated_ac_voltage_from`/

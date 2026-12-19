@@ -302,8 +302,42 @@ function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
 end
 
 """
-`ACBus.voltage_setpoint` by bus number: the target of every in-service device that regulates
-the bus, at the bus or from a remote terminal. The schema removed the device-level setpoints
+Record the AC voltage setpoint of each converter of the out-of-service `vscline` that is under
+AC voltage control, on `regulated_bus_number_from`/`_to` or else on the converter's terminal
+bus, unless `in_service` already holds that bus. A regulated bus that is not a bus of the case
+gives the terminal bus. A second line that asks `fallback` for a
+different value keeps the first and warns.
+"""
+function _add_out_of_service_vsc_setpoints!(
+    fallback::Dict{Int, Float64},
+    in_service::Dict{Int, _RegulatedVoltage},
+    bus_types::Dict{Int, Int},
+    d::Dict,
+)
+    for (side, terminal) in (("from", "f_bus"), ("to", "t_bus"))
+        if !d["ac_voltage_control_$side"]
+            continue
+        end
+        regulated = Int(get(d, "regulated_bus_number_$side", 0))
+        target = Int(d[terminal])
+        if haskey(bus_types, regulated)
+            target = regulated
+        end
+        value = Float64(d["ac_setpoint_$side"])
+        if haskey(in_service, target)
+            continue
+        elseif !haskey(fallback, target)
+            fallback[target] = value
+        elseif !isapprox(fallback[target], value; atol = 1e-6)
+            @warn "VSC converter ($side) of VSC line $(d["index"]) regulates bus $target to $value pu, but the setpoint is already $(fallback[target]) pu; keeping $(fallback[target])"
+        end
+    end
+    return
+end
+
+"""
+`ACBus.voltage_setpoint` by bus number: the target of every device that regulates the bus,
+at the bus or from a remote terminal. The schema removed the device-level setpoints
 (generator `VS`, FACTS `VSET`, VSC AC voltage setpoint), so each lands here.
 
 - A generator regulates when it is in service, its own bus is PV or slack, its machine
@@ -314,12 +348,15 @@ the bus, at the bus or from a remote terminal. The schema removed the device-lev
   `voltage_setpoint`.
 - A VSC converter under AC voltage control regulates `regulated_bus_number_from`/`_to`, or
   its terminal bus, to its setpoint.
+- An out-of-service VSC line sets only a bus that no in-service device set. In-service
+  devices take precedence without a warning. Out-of-service generators and FACTS devices
+  set nothing.
 
 The parser resolves each regulated bus number, PSS/E `NREG` included, to the node-bus the
 device regulates (see `_nb_regulated_bus`).
 
-A device that writes a setpoint and names a regulated bus that is not a bus of the case
-throws an `IS.DataFormatError` (see `_setpoint_bus`). Every other device keeps the warning
+An in-service device that writes a setpoint and names a regulated bus that is not a bus of the
+case throws an `IS.DataFormatError` (see `_setpoint_bus`). Every other device keeps the warning
 and the own bus of `_remote_regulated_bus` when it is built.
 A remote target takes the setpoint whatever its type and whatever its own machines regulate.
 Two devices that ask one bus for different values throw an `IS.DataFormatError` (see
@@ -346,7 +383,8 @@ function _bus_voltage_setpoints(data::Dict)
             Int(get(d, "regulated_bus_number", 0)), d["voltage_setpoint"],
         )
     end
-    for (_, d) in _sorted_pm_entries(get(data, "vscline", Dict{String, Any}()))
+    vsc_lines = _sorted_pm_entries(get(data, "vscline", Dict{String, Any}()))
+    for (_, d) in vsc_lines
         if !Bool(d["available"])
             continue
         end
@@ -360,7 +398,16 @@ function _bus_voltage_setpoints(data::Dict)
             )
         end
     end
-    return Dict{Int, Float64}(number => held.value for (number, held) in setpoints)
+    # An out-of-service VSC line is still written with AC_VOLTAGE control, and PowerSystems
+    # requires its regulated bus to carry the target.
+    out_of_service = Dict{Int, Float64}()
+    for (_, d) in vsc_lines
+        if !Bool(d["available"])
+            _add_out_of_service_vsc_setpoints!(out_of_service, setpoints, bus_types, d)
+        end
+    end
+    result = Dict{Int, Float64}(number => held.value for (number, held) in setpoints)
+    return merge!(result, out_of_service)
 end
 
 """
