@@ -296,9 +296,8 @@ function make_thermal_generator!(
 end
 
 """
-Shared body of PSCB's `make_hydro_dispatch` and `make_hydro_reservoir` — both produce a
-`HydroDispatch`. PSCB's two functions are, in fact, identical (its own copy-paste, not a
-divergence this port introduces); shared here instead of duplicated.
+Body of [`make_hydro_dispatch!`](@ref). A generator carries no reservoir data in either
+source format, so every hydro generator is a `HydroDispatch`.
 """
 function _make_hydro_dispatch_body!(
     sys::OpenAPISystem,
@@ -338,23 +337,8 @@ function _make_hydro_dispatch_body!(
     return
 end
 
-"""Hydro generator without a reservoir (`fuel: HYDRO, type: ROR`). Ported from PSCB's
-`make_hydro_dispatch`."""
+"""Hydro generator (`fuel: HYDRO`), built as a `HydroDispatch`."""
 make_hydro_dispatch!(sys::OpenAPISystem, reg::IdRegistry, bus_id::Int, pm_gen::Dict,
-    gen_name::AbstractString, sys_mbase::Float64) =
-    _make_hydro_dispatch_body!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
-
-"""
-Hydro generator with a reservoir (`fuel: HYDRO, type: HYDRO`/`type: null`), mapped to the
-`HydroTurbine` generator class by `generator_mapping_pm.yaml`.
-
-# Bug-compatible with PSCB — PowerModels carries no storage
-parameters for a generator ("No way to define storage parameters for gens in PM", PSCB's
-own comment), so `make_hydro_reservoir` there produces a plain `HydroDispatch`, silently
-dropping the reservoir, instead of a `HydroTurbine`/`HydroReservoir` pair. Fix tracked
-upstream; not fixed here.
-"""
-make_hydro_reservoir!(sys::OpenAPISystem, reg::IdRegistry, bus_id::Int, pm_gen::Dict,
     gen_name::AbstractString, sys_mbase::Float64) =
     _make_hydro_dispatch_body!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 
@@ -566,8 +550,7 @@ end
 [`GENERATOR_MAPPING_PM`](@ref). A `nothing` unit type matches any unit type for that fuel.
 """
 const GENERATOR_MAPPING_ENTRIES_PM = (
-    "HydroTurbine" => (("HYDRO", nothing), ("HYDRO", "HYDRO")),
-    "HydroDispatch" => (("HYDRO", "ROR"),),
+    "HydroDispatch" => (("HYDRO", nothing),),
     "RenewableDispatch" => (
         ("SOLAR", "PV"),
         ("SOLAR", "UN"),
@@ -648,8 +631,6 @@ _make_generator!(::Val{:ThermalStandard}, sys, reg, bus_id, pm_gen, gen_name, sy
     make_thermal_generator!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 _make_generator!(::Val{:HydroDispatch}, sys, reg, bus_id, pm_gen, gen_name, sys_mbase) =
     make_hydro_dispatch!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
-_make_generator!(::Val{:HydroTurbine}, sys, reg, bus_id, pm_gen, gen_name, sys_mbase) =
-    make_hydro_reservoir!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 _make_generator!(::Val{:RenewableDispatch}, sys, reg, bus_id, pm_gen, gen_name, sys_mbase) =
     make_renewable_dispatch!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 _make_generator!(
@@ -694,13 +675,6 @@ function _make_generator!(
         ),
     )
 end
-
-"""
-The component type a generator of `type_name` is registered under. A reservoir hydro
-generator is built as a `HydroDispatch`, so its outputs are recorded under that type.
-"""
-_registered_type_name(::Val{T}) where {T} = String(T)
-_registered_type_name(::Val{:HydroTurbine}) = "HydroDispatch"
 
 """
 Record the solved power of an in-service generator, its `QG` and `PG` in per unit on the
@@ -776,7 +750,7 @@ function read_generation!(
         _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
             sys_mbase)
         _record_generator_outputs!(
-            rec, reg, _registered_type_name(Val(Symbol(type_name))), gen_entry, gen_name,
+            rec, reg, type_name, gen_entry, gen_name,
         )
         record_source!(reg, "gen", gen_key)
     end

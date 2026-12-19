@@ -438,7 +438,7 @@ end
         mktempdir(), sys, rec)
 end
 
-@testset "Generators: a reservoir hydro generator is recorded as a HydroDispatch" begin
+@testset "Generators: a hydro generator is recorded as a HydroDispatch" begin
     pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
     pm.data["gen"][2]["fuel"] = "HYDRO"
     pm.data["gen"][2]["type"] = "HY"
@@ -451,7 +451,6 @@ end
         ds = _dataset(rec, entry, "HydroDispatch")
         @test ds.ids == [PFP.get_value(hydro, :id)]
         @test ds.values ≈ [value]
-        @test !((entry, "HydroTurbine") in keys(PFP.get_datasets(rec)))
     end
 end
 
@@ -472,7 +471,6 @@ end
         @test p_by_id[PFP.get_value(h, :id)] ≈
               PFP.get_value(h, :active_power_setpoint) / 100.0
     end
-    @test !any(type == "HydroTurbine" for (_, type) in keys(PFP.get_datasets(rec)))
 end
 
 @testset "Generators: the P and Q entries must list the same machines" begin

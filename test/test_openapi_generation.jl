@@ -432,8 +432,10 @@ end
 end
 
 @testset "get_generator_type falls back from (fuel, type) to (fuel, nothing)" begin
-    @test PFP.get_generator_type("HYDRO", "SOMETHING_UNMAPPED", PFP.GENERATOR_MAPPING_PM) ==
-          "HydroTurbine"
+    for unit_type in ("SOMETHING_UNMAPPED", "ROR", "HYDRO", "HY")
+        @test PFP.get_generator_type("HYDRO", unit_type, PFP.GENERATOR_MAPPING_PM) ==
+              "HydroDispatch"
+    end
     @test PFP.get_generator_type("OTHER", "OT", PFP.GENERATOR_MAPPING_PM) ==
           "ThermalStandard"
     @test_throws IS.DataFormatError PFP.get_generator_type(
@@ -582,23 +584,6 @@ end
     end
 end
 
-@testset "Bug-compatible: make_hydro_reservoir produces a HydroDispatch (power_models_data.jl:814-852)" begin
-    sys = PFP.OpenAPISystem(100.0)
-    reg = PFP.get_registry(sys)
-    bus = _register_test_bus!(sys)
-    d = Dict{String, Any}(
-        "mbase" => 100.0, "gen_status" => true, "pg" => 5.0, "qg" => 1.0,
-        "pmax" => 20.0, "pmin" => 0.0, "qmax" => 10.0, "qmin" => -10.0,
-        "type" => "HYDRO",
-    )
-    PFP.make_hydro_reservoir!(sys, reg, bus, d, "hy1", 100.0)
-    @test isempty(PFP.get_components(sys, "HydroTurbine"))
-    @test isempty(PFP.get_components(sys, "HydroReservoir"))
-    hydro = only(PFP.get_components(sys, "HydroDispatch"))
-    @test PFP.get_value(hydro, :name) == "hy1"
-    @test PFP.get_value(hydro, :active_power_setpoint) ≈ 500.0
-end
-
 @testset "hydro, renewable and storage makers carry their pm dict entry's ext" begin
     sys = PFP.OpenAPISystem(100.0)
     reg = PFP.get_registry(sys)
@@ -609,7 +594,7 @@ end
         "type" => type, "ext" => Dict{String, Any}("mRID" => name),
     )
     PFP.make_hydro_dispatch!(sys, reg, bus, gen("ROR", "hy1"), "hy1", 100.0)
-    PFP.make_hydro_reservoir!(sys, reg, bus, gen("HYDRO", "hy2"), "hy2", 100.0)
+    PFP.make_hydro_dispatch!(sys, reg, bus, gen("HYDRO", "hy2"), "hy2", 100.0)
     PFP.make_renewable_dispatch!(sys, reg, bus, gen("WIND", "wind1"), "wind1", 100.0)
     PFP.make_renewable_nondispatch!(sys, reg, bus, gen("RTPV", "pv1"), "pv1", 100.0)
     storage = Dict{String, Any}(
@@ -698,7 +683,6 @@ end
     makers = (
         ("ThermalStandard", PFP.make_thermal_generator!, Dict{String, Any}()),
         ("HydroDispatch", PFP.make_hydro_dispatch!, Dict{String, Any}("type" => "ROR")),
-        ("HydroDispatch", PFP.make_hydro_reservoir!, Dict{String, Any}("type" => "HYDRO")),
         ("RenewableDispatch", PFP.make_renewable_dispatch!,
             Dict{String, Any}("type" => "WIND")),
         ("RenewableNonDispatch", PFP.make_renewable_nondispatch!,
