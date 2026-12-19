@@ -424,11 +424,17 @@ end
     ids = Dict(n => PFP.register_bus!(reg, n, "b$n") for n in (1, 2, 3))
     function regulated(cont, objective)
         circuit = PFP.stage(PFP.PO.TransformerCircuit)
-        PFP._set_transformer_regulated_bus!(circuit, reg, cont, objective, ids[1], ids[2])
+        PFP._set_transformer_regulated_bus!(
+            circuit, reg, cont, objective, ids[1], ids[2], "T1", 1,
+        )
         return PFP.get_value(circuit, :regulated_bus),
         PFP.get_value(circuit, :regulated_bus_orientation)
     end
-    @test regulated(0, "VOLTAGE") == (nothing, "UNDEFINED")
+    @test regulated(0, "VOLTAGE_DISABLED") == (nothing, "UNDEFINED")
+    @test regulated(0, "FIXED") == (nothing, "UNDEFINED")
+    @test_throws r"Transformer T1 winding 1 .*COD1 = 1.*CONT1 = 0" regulated(
+        0, "VOLTAGE",
+    )
     @test regulated(3, "FIXED") == (nothing, "UNDEFINED")
     @test regulated(2, "VOLTAGE") == (ids[2], "UNDEFINED")
     @test regulated(-1, "VOLTAGE_DISABLED") == (ids[1], "UNDEFINED")
