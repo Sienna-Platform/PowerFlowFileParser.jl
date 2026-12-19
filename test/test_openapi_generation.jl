@@ -740,7 +740,12 @@ end
         if PFP.get_value(gen, :bus) in swing_ids
             @test isnothing(PFP.get_value(gen, :active_power_setpoint))
         else
-            @test PFP.get_value(gen, :active_power_setpoint) isa Real
+            d = only(
+                v for v in values(data["gen"]) if
+                PFP._get_pm_dict_name(v) == PFP.get_value(gen, :name)
+            )
+            @test PFP.get_value(gen, :active_power_setpoint) ≈
+                  d["pg"] * PFP.get_base_power(sys)
         end
     end
 end
@@ -758,12 +763,11 @@ end
           30.0
 end
 
-@testset "an out-of-service machine at the type-3 bus has no setpoint either" begin
+@testset "an out-of-service machine at the type-3 bus keeps its setpoint" begin
     pm = PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_area_slack_variants.raw"))
-    only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 1)["gen_status"] = 0
+    machine = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 1)
+    machine["gen_status"] = 0
     sys = PFP.build_openapi_system(pm)
-    @test isnothing(
-        PFP.get_value(_machine_at(sys, "ThermalStandard", 1),
-            :active_power_setpoint),
-    )
+    @test PFP.get_value(_machine_at(sys, "ThermalStandard", 1), :active_power_setpoint) ≈
+          machine["pg"] * PFP.get_base_power(sys)
 end

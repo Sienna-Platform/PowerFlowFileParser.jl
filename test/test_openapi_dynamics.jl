@@ -314,7 +314,12 @@ end
         if expected_null
             @test isnothing(PFP.get_value(source, :active_power_setpoint))
         else
-            @test !isnothing(PFP.get_value(source, :active_power_setpoint))
+            machine = only(
+                g for g in values(pm.data["gen"]) if PFP._get_pm_dict_name(g) ==
+                "generator-102-1"
+            )
+            @test PFP.get_value(source, :active_power_setpoint) ≈
+                  machine["pg"] * PFP.get_base_power(sys)
         end
     end
 end

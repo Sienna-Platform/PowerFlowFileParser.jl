@@ -514,3 +514,41 @@ end
         join(sort(p.ids), ", ")
     @test_throws ArgumentError(message) PFP._check_coverage(sys, only_p)
 end
+
+@testset "Artifact: a null machine setpoint has its row in the artifact" begin
+    dyr_pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+    dyr = PFP.parse_dyr(joinpath(DATA_DIR, "psse_dyr", "TestGENCLS.dyr"))
+    cases = (
+        ("14-bus", PFP._build_power_flow_case(fourteen_bus_pm_data())),
+        (
+            "generators",
+            PFP._build_power_flow_case(PFP.PowerModelsData(GENERATORS_MATPOWER)),
+        ),
+        ("dyr", PFP._build_power_flow_case(dyr_pm; dyr = dyr)),
+    )
+    for (label, (sys, rec)) in cases
+        null_p = Set{Tuple{String, Int}}()
+        null_q = Set{Tuple{String, Int}}()
+        for type in ("ThermalStandard", "Source", "HydroDispatch", "RenewableDispatch",
+            "RenewableNonDispatch")
+            for c in PFP.get_components(sys, type)
+                if !PFP.get_value(c, :available)
+                    continue
+                end
+                id = PFP.get_value(c, :id)
+                for (field, entry, nulls) in (
+                    (:active_power_setpoint, "PowerFlowGeneratorActivePower", null_p),
+                    (:reactive_power_setpoint, "PowerFlowGeneratorReactivePower", null_q),
+                )
+                    if isnothing(PFP.get_value(c, field))
+                        push!(nulls, (type, id))
+                        rows = PFP.get_datasets(rec)[(entry, type)].ids
+                        @test id in rows
+                    end
+                end
+            end
+        end
+        @test !isempty(null_p)
+        @test !isempty(null_q)
+    end
+end
