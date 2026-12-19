@@ -261,6 +261,136 @@ end
     @test !haskey(setpoints, 99998)
 end
 
+@testset "out-of-service VSC lines set only buses with no in-service setpoint" begin
+    vsc(index; available, f_bus = 104, t_bus = 105, ac_from = true, set_from = 1.0,
+        ac_to = false, set_to = 1.0, reg_from = 0) = Dict{String, Any}(
+        "index" => index, "available" => available, "f_bus" => f_bus, "t_bus" => t_bus,
+        "ac_voltage_control_from" => ac_from, "ac_setpoint_from" => set_from,
+        "ac_voltage_control_to" => ac_to, "ac_setpoint_to" => set_to,
+        "regulated_bus_number_from" => reg_from,
+    )
+    function setpoints_and_vsc_warnings(data)
+        logs, setpoints = Test.collect_test_logs(; min_level = Logging.Warn) do
+            PFP._bus_voltage_setpoints(data)
+        end
+        warnings = [l for l in logs if occursin(r"VSC converter", string(l.message))]
+        return setpoints, warnings
+    end
+    function switch_off_generators!(data, bus)
+        for entry in values(data["gen"])
+            if entry["gen_bus"] == bus
+                entry["gen_status"] = 0
+            end
+        end
+        return
+    end
+
+    baseline = PFP._bus_voltage_setpoints(fourteen_bus_pm_data().data)
+    @test !haskey(baseline, 104)
+    @test !haskey(baseline, 105)
+    @test haskey(baseline, 110)
+    @test baseline[110] != 1.07
+
+    @testset "fills a bus no in-service device regulates" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] =
+            Dict{String, Any}("1" => vsc(1; available = false, set_from = 1.01))
+        @test PFP._bus_voltage_setpoints(pm.data)[104] == 1.01
+    end
+
+    @testset "never overrides an in-service generator" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" => vsc(1; available = false, f_bus = 110, set_from = 1.07),
+        )
+        setpoints, warnings = setpoints_and_vsc_warnings(pm.data)
+        @test setpoints[110] == baseline[110]
+        @test isempty(warnings)
+    end
+
+    @testset "never overrides an in-service VSC line, whatever the key order" begin
+        for (off_key, on_key) in (("1", "2"), ("2", "1"))
+            pm = fourteen_bus_pm_data()
+            pm.data["vscline"] = Dict{String, Any}(
+                off_key => vsc(1; available = false, set_from = 1.07),
+                on_key => vsc(2; available = true, set_from = 1.02),
+            )
+            setpoints, warnings = setpoints_and_vsc_warnings(pm.data)
+            @test setpoints[104] == 1.02
+            @test isempty(warnings)
+        end
+    end
+
+    @testset "out-of-service lines that disagree on an in-service bus do not warn" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" => vsc(1; available = false, f_bus = 110, set_from = 1.01),
+            "2" => vsc(2; available = false, f_bus = 110, set_from = 1.03),
+        )
+        setpoints, warnings = setpoints_and_vsc_warnings(pm.data)
+        @test setpoints[110] == baseline[110]
+        @test isempty(warnings)
+    end
+
+    @testset "two out-of-service lines that disagree keep the first and warn" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" => vsc(1; available = false, set_from = 1.01),
+            "2" => vsc(2; available = false, set_from = 1.03),
+        )
+        setpoints = @test_logs(
+            (:warn, r"VSC converter \(from\) of VSC line 2 regulates bus 104"),
+            match_mode = :any,
+            PFP._bus_voltage_setpoints(pm.data),
+        )
+        @test setpoints[104] == 1.01
+    end
+
+    @testset "an out-of-service generator does not outrank the line" begin
+        pm = fourteen_bus_pm_data()
+        switch_off_generators!(pm.data, 110)
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" => vsc(1; available = false, f_bus = 110, set_from = 1.07),
+        )
+        @test PFP._bus_voltage_setpoints(pm.data)[110] == 1.07
+    end
+
+    @testset "a missing regulated bus falls back to the own terminal" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" => vsc(1; available = false, set_from = 1.01, reg_from = 99998),
+        )
+        setpoints = PFP._bus_voltage_setpoints(pm.data)
+        @test setpoints[104] == 1.01
+        @test !haskey(setpoints, 99998)
+    end
+
+    @testset "a converter without AC voltage control sets nothing" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" => vsc(1; available = false, ac_from = false, set_from = 1.01),
+        )
+        @test !haskey(PFP._bus_voltage_setpoints(pm.data), 104)
+    end
+
+    @testset "a lone out-of-service generator sets nothing" begin
+        pm = fourteen_bus_pm_data()
+        switch_off_generators!(pm.data, 110)
+        @test !haskey(PFP._bus_voltage_setpoints(pm.data), 110)
+    end
+
+    @testset "the to converter is handled like the from converter" begin
+        pm = fourteen_bus_pm_data()
+        pm.data["vscline"] = Dict{String, Any}(
+            "1" =>
+                vsc(1; available = false, ac_from = false, ac_to = true, set_to = 1.02),
+        )
+        setpoints = PFP._bus_voltage_setpoints(pm.data)
+        @test setpoints[105] == 1.02
+        @test !haskey(setpoints, 104)
+    end
+end
+
 @testset "generators with machine control mode 2 or 3 set no voltage setpoint" begin
     pm = fourteen_bus_pm_data()
     gens = [e for e in values(pm.data["gen"]) if e["gen_bus"] == 110]
