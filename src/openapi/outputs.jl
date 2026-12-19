@@ -5,8 +5,8 @@ const RecordedDatasetKind = NamedTuple{
 
 """
 Output entries a case file can carry, with the quantity kind and units of the values
-recorded for each: voltages per bus, and branch flows at each end in per unit on the
-system base.
+recorded for each: voltages per bus, branch flows at each end and generator powers in per
+unit on the system base.
 """
 const RECORDED_DATASETS = Dict{String, RecordedDatasetKind}(
     "PowerFlowVoltageMagnitude" => (
@@ -21,6 +21,20 @@ const RECORDED_DATASETS = Dict{String, RecordedDatasetKind}(
         quantity_kind = "ReactivePower", unit_system = IS.SU, natural_units = ""),
     "PowerFlowBranchReactivePowerToFrom" => (
         quantity_kind = "ReactivePower", unit_system = IS.SU, natural_units = ""),
+    "PowerFlowGeneratorActivePower" => (
+        quantity_kind = "ActivePower", unit_system = IS.SU, natural_units = ""),
+    "PowerFlowGeneratorReactivePower" => (
+        quantity_kind = "ReactivePower", unit_system = IS.SU, natural_units = ""),
+)
+
+"""
+The entries that list only the in-service generators of a type, with the subset of the
+component axis each one uses. An out-of-service generator has no row, so these entries need
+not cover every component of their type. Both entries list the same generators.
+"""
+const SUBSET_AXIS_ENTRIES = Dict{String, String}(
+    "PowerFlowGeneratorReactivePower" => "reactive_power",
+    "PowerFlowGeneratorActivePower" => "active_power",
 )
 
 const BRANCH_FLOW_ENTRIES = (
@@ -127,13 +141,16 @@ function IS.write_system_bundle(sys::OpenAPISystem, dir::AbstractString)
     return
 end
 
+_axis_subset(entry::AbstractString) = get(SUBSET_AXIS_ENTRIES, entry, "")
+
 """
-Throw an `ArgumentError` unless every recorded entry has exactly one value for each
-component of its type in the document, and all entries of one component type list their
-components in the same order: one component axis serves them all.
+Throw an `ArgumentError` unless every recorded entry lists each of its devices once, and
+each device is a component of its type in the document. An entry without a subset axis
+covers every component of its type, and the entries that share one component axis list its
+components in the same order.
 """
 function _check_coverage(sys::OpenAPISystem, rec::RecordedOutputs)
-    order_by_type = Dict{String, Vector{Int}}()
+    order_by_axis = Dict{Tuple{String, String}, Vector{Int}}()
     for ((entry, type), dataset) in sort!(collect(get_datasets(rec)); by = first)
         names = Dict{Int, String}(
             get_value(c, :id) => get_value(c, :name) for c in get_components(sys, type)
@@ -158,22 +175,61 @@ function _check_coverage(sys::OpenAPISystem, rec::RecordedOutputs)
             end
             push!(seen, id)
         end
-        for id in sort!(collect(keys(names)))
-            if !(id in seen)
-                throw(
-                    ArgumentError(
-                        "$entry on $type has no value for $type \"$(names[id])\" (id $id)",
-                    ),
-                )
+        subset = _axis_subset(entry)
+        if isempty(subset)
+            for id in sort!(collect(keys(names)))
+                if !(id in seen)
+                    throw(
+                        ArgumentError(
+                            "$entry on $type has no value for $type \"$(names[id])\" " *
+                            "(id $id)",
+                        ),
+                    )
+                end
             end
         end
-        if get!(order_by_type, type, dataset.ids) != dataset.ids
+        if get!(order_by_axis, (type, subset), dataset.ids) != dataset.ids
             throw(
                 ArgumentError(
                     "$entry on $type lists its components in a different order than " *
                     "the other entries on $type",
                 ),
             )
+        end
+    end
+    _check_subset_entries_agree(rec)
+    return
+end
+
+"""
+Throw an `ArgumentError` naming the component type and the ids that differ unless, for each
+component type, the entries of [`SUBSET_AXIS_ENTRIES`](@ref) list the same components.
+"""
+function _check_subset_entries_agree(rec::RecordedOutputs)
+    ids_by_type = Dict{String, Dict{String, Set{Int}}}()
+    for ((entry, type), dataset) in get_datasets(rec)
+        if haskey(SUBSET_AXIS_ENTRIES, entry)
+            by_entry = get!(ids_by_type, type) do
+                Dict{String, Set{Int}}()
+            end
+            by_entry[entry] = Set(dataset.ids)
+        end
+    end
+    entries = sort!(collect(keys(SUBSET_AXIS_ENTRIES)))
+    for type in sort!(collect(keys(ids_by_type)))
+        by_entry = ids_by_type[type]
+        reference = get(by_entry, first(entries), Set{Int}())
+        for entry in entries[2:end]
+            other = get(by_entry, entry, Set{Int}())
+            if other != reference
+                differing = sort!(collect(symdiff(reference, other)))
+                throw(
+                    ArgumentError(
+                        "$(first(entries)) and $entry on $type list different " *
+                        "components; ids that differ: $(join(differing, ", "))",
+                    ),
+                )
+            end
         end
     end
     return
@@ -183,7 +239,9 @@ end
 Write the operating point recorded in `rec` as an outputs artifact in `dir`, with the
 input document of `sys` as its system bundle. One `power_flow` model holds one time step
 of each recorded entry. Throws an `ArgumentError`, before writing anything, when an entry
-does not cover every component of its type, or when `dir` already holds an artifact.
+does not cover every component of its type (the generator entries list the in-service
+generators of a type, once each, the same ones in both entries), or when `dir` already holds
+an artifact.
 """
 function _write_artifact(dir::AbstractString, sys::OpenAPISystem, rec::RecordedOutputs)
     _check_coverage(sys, rec)
@@ -192,13 +250,18 @@ function _write_artifact(dir::AbstractString, sys::OpenAPISystem, rec::RecordedO
 
     time_axis = IS.LabelAxis("time_step", ["1"])
     axes = IS.OutputAxis[time_axis]
-    component_axes = Dict{String, IS.ComponentAxis}()
+    component_axes = Dict{Tuple{String, String}, IS.ComponentAxis}()
     axis_data = Dict{Tuple{String, String}, IS.AxisData}()
-    for type in sort!(unique!([type for (_, type) in keys_by_type]))
-        entry = minimum(e for (e, t) in keys_by_type if t == type)
+    axis_keys =
+        sort!(unique!([(type, _axis_subset(entry)) for (entry, type) in keys_by_type]))
+    for (type, subset) in axis_keys
+        entry = minimum(
+            e for (e, t) in keys_by_type if t == type && _axis_subset(e) == subset
+        )
         dataset = datasets[(entry, type)]
-        axis = IS.ComponentAxis([IS.ComponentAxisColumn(type)], length(dataset.ids))
-        component_axes[type] = axis
+        axis = IS.ComponentAxis(
+            [IS.ComponentAxisColumn(type)], length(dataset.ids), subset)
+        component_axes[(type, subset)] = axis
         push!(axes, axis)
         axis_data[(OUTPUTS_MODEL_NAME, IS.axis_name(axis))] = IS.AxisData(
             reshape(Int64.(dataset.ids), 1, :),
@@ -215,7 +278,7 @@ function _write_artifact(dir::AbstractString, sys::OpenAPISystem, rec::RecordedO
             descriptors,
             IS.dataset_descriptor(
                 name, entry,
-                IS.OutputAxis[time_axis, component_axes[type]];
+                IS.OutputAxis[time_axis, component_axes[(type, _axis_subset(entry))]];
                 quantity_kind = kind.quantity_kind,
                 unit_system = kind.unit_system,
                 natural_units = kind.natural_units,

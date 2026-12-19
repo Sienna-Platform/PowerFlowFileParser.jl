@@ -158,7 +158,9 @@ end
 Bus id for a regulated-bus reference stated as a bus number, or `nothing` for the device's
 own bus. Zero (PSS/E's "local") and the device's own bus both mean the own bus: the schemas
 reject a `remote_regulated_bus` equal to the connection bus. A bus number that is not a bus of
-the case warns and gives `nothing`.
+the case warns and gives `nothing`, so the device is taken to regulate its own bus. A device
+that writes a voltage setpoint never reaches that case: `_bus_voltage_setpoints` raises an
+error for it first, while the buses are read.
 """
 function _remote_regulated_bus(reg::IdRegistry, bus_number::Int, own_bus_id::Int)
     if iszero(bus_number)

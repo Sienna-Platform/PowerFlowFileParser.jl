@@ -236,31 +236,6 @@ end
     @test PFP.get_value(gen, :remote_regulated_bus) == PFP.get_value(bus(104), :id)
 end
 
-@testset "voltage setpoint falls back to the own bus when the regulated bus is missing" begin
-    pm = fourteen_bus_pm_data()
-    for entry in values(pm.data["gen"])
-        if entry["gen_bus"] == 110
-            entry["regulated_bus_number"] = 99999
-            entry["vg"] = 1.03
-        end
-    end
-    setpoints = PFP._bus_voltage_setpoints(pm.data)
-    @test setpoints[110] == 1.03
-    @test !haskey(setpoints, 99999)
-
-    pm.data["vscline"] = Dict{String, Any}(
-        "1" => Dict{String, Any}(
-            "index" => 1, "available" => true, "f_bus" => 104, "t_bus" => 105,
-            "ac_voltage_control_from" => true, "ac_setpoint_from" => 1.01,
-            "ac_voltage_control_to" => false, "ac_setpoint_to" => 1.0,
-            "regulated_bus_number_from" => 99998,
-        ),
-    )
-    setpoints = PFP._bus_voltage_setpoints(pm.data)
-    @test setpoints[104] == 1.01
-    @test !haskey(setpoints, 99998)
-end
-
 @testset "generators with machine control mode 2 or 3 set no voltage setpoint" begin
     pm = fourteen_bus_pm_data()
     gens = [e for e in values(pm.data["gen"]) if e["gen_bus"] == 110]
@@ -325,4 +300,26 @@ end
     sys = dynamics_system("ThreeBusNetwork.raw", "TestGENCLS.dyr")
     source = named(sys, "Source", "generator-102-1")
     @test PFP.get_value(source, :operation_cost).value.energy_import_weekly_limit == 1.0e6
+end
+
+@testset "a Source at the type-3 bus carries no active power setpoint" begin
+    for (swing_bus, expected_null) in ((102, true), (101, false))
+        pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+        for (number, bus) in pm.data["bus"]
+            bus["bus_type"] = number == swing_bus ? 3 : 2
+        end
+        dyr = PFP.parse_dyr(joinpath(DYNAMICS_DYR_DIR, "TestGENCLS.dyr"))
+        sys = PFP.build_openapi_system(pm, dyr)
+        source = named(sys, "Source", "generator-102-1")
+        if expected_null
+            @test isnothing(PFP.get_value(source, :active_power_setpoint))
+        else
+            machine = only(
+                g for g in values(pm.data["gen"]) if PFP._get_pm_dict_name(g) ==
+                "generator-102-1"
+            )
+            @test PFP.get_value(source, :active_power_setpoint) ≈
+                  machine["pg"] * PFP.get_base_power(sys)
+        end
+    end
 end

@@ -47,8 +47,12 @@ end
         )
         mbase = d["mbase"]
         base_conversion = sys_mbase / mbase
-        @test PFP.get_value(gen, :active_power_setpoint) ≈
-              d["pg"] * base_conversion * mbase
+        if data["bus"][d["gen_bus"]]["bus_type"] == 3
+            @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        else
+            @test PFP.get_value(gen, :active_power_setpoint) ≈
+                  d["pg"] * base_conversion * mbase
+        end
         if d["gen_bus"] in regulating_buses
             @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
         else
@@ -118,6 +122,52 @@ end
     @test isnothing(PFP.get_value(conds["sc1"], :reactive_power_setpoint))
     @test PFP.get_value(conds["sc2"], :control_mode) == "FIXED"
     @test PFP.get_value(conds["sc2"], :reactive_power_setpoint) ≈ 10.0
+end
+
+"""The 14-bus system with `fields` (system per unit) written over the pm dict entry of its
+generator at PV bus 110."""
+function _fourteen_bus_system_with_pv_machine(fields::Pair...)
+    pm = fourteen_bus_pm_data()
+    gen = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 110)
+    merge!(gen, Dict{String, Any}(fields...))
+    return PFP.build_openapi_system(pm)
+end
+
+function _machine_at(sys, type_name::AbstractString, number::Int)
+    bus_id = PFP.get_value(_bus_component(sys, number), :id)
+    return only(
+        g for g in PFP.get_components(sys, type_name) if PFP.get_value(g, :bus) == bus_id
+    )
+end
+
+@testset "a machine with qmin == qmax does not regulate: QG stays its reactive power setpoint" begin
+    sys = _fourteen_bus_system_with_pv_machine("qmin" => 0.5, "qmax" => 0.5)
+    gen = _machine_at(sys, "ThermalStandard", 110)
+    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 2708.623
+    @test _matches_nt(PFP.get_value(gen, :reactive_power_limits), (min = 50.0, max = 50.0))
+end
+
+@testset "a machine with qmax < qmin does not regulate and parses: QG stays its setpoint" begin
+    sys = _fourteen_bus_system_with_pv_machine("qmin" => 0.5, "qmax" => -0.5)
+    gen = _machine_at(sys, "ThermalStandard", 110)
+    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 2708.623
+    @test _matches_nt(PFP.get_value(gen, :reactive_power_limits), (min = 50.0, max = -50.0))
+end
+
+@testset "a synchronous condenser with qmin == qmax gets control_mode FIXED" begin
+    sys = _fourteen_bus_system_with_pv_machine(
+        "qmin" => 0.5, "qmax" => 0.5, "fuel" => "SYNC_COND", "type" => "SYNC_COND",
+    )
+    condenser = _machine_at(sys, "SynchronousCondenser", 110)
+    @test PFP.get_value(condenser, :control_mode) == "FIXED"
+    @test PFP.get_value(condenser, :reactive_power_setpoint) ≈ 2708.623
+
+    sys = _fourteen_bus_system_with_pv_machine(
+        "qmin" => -0.5, "qmax" => 0.5, "fuel" => "SYNC_COND", "type" => "SYNC_COND",
+    )
+    condenser = _machine_at(sys, "SynchronousCondenser", 110)
+    @test PFP.get_value(condenser, :control_mode) == "VOLTAGE"
+    @test isnothing(PFP.get_value(condenser, :reactive_power_setpoint))
 end
 
 @testset "ThermalStandard fields are per-unit-on-own-mbase under COMPONENT_BASE, mbase != sys_mbase" begin
@@ -382,8 +432,10 @@ end
 end
 
 @testset "get_generator_type falls back from (fuel, type) to (fuel, nothing)" begin
-    @test PFP.get_generator_type("HYDRO", "SOMETHING_UNMAPPED", PFP.GENERATOR_MAPPING_PM) ==
-          "HydroTurbine"
+    for unit_type in ("SOMETHING_UNMAPPED", "ROR", "HYDRO", "HY")
+        @test PFP.get_generator_type("HYDRO", unit_type, PFP.GENERATOR_MAPPING_PM) ==
+              "HydroDispatch"
+    end
     @test PFP.get_generator_type("OTHER", "OT", PFP.GENERATOR_MAPPING_PM) ==
           "ThermalStandard"
     @test_throws IS.DataFormatError PFP.get_generator_type(
@@ -532,23 +584,6 @@ end
     end
 end
 
-@testset "Bug-compatible: make_hydro_reservoir produces a HydroDispatch (power_models_data.jl:814-852)" begin
-    sys = PFP.OpenAPISystem(100.0)
-    reg = PFP.get_registry(sys)
-    bus = _register_test_bus!(sys)
-    d = Dict{String, Any}(
-        "mbase" => 100.0, "gen_status" => true, "pg" => 5.0, "qg" => 1.0,
-        "pmax" => 20.0, "pmin" => 0.0, "qmax" => 10.0, "qmin" => -10.0,
-        "type" => "HYDRO",
-    )
-    PFP.make_hydro_reservoir!(sys, reg, bus, d, "hy1", 100.0)
-    @test isempty(PFP.get_components(sys, "HydroTurbine"))
-    @test isempty(PFP.get_components(sys, "HydroReservoir"))
-    hydro = only(PFP.get_components(sys, "HydroDispatch"))
-    @test PFP.get_value(hydro, :name) == "hy1"
-    @test PFP.get_value(hydro, :active_power_setpoint) ≈ 500.0
-end
-
 @testset "hydro, renewable and storage makers carry their pm dict entry's ext" begin
     sys = PFP.OpenAPISystem(100.0)
     reg = PFP.get_registry(sys)
@@ -559,7 +594,7 @@ end
         "type" => type, "ext" => Dict{String, Any}("mRID" => name),
     )
     PFP.make_hydro_dispatch!(sys, reg, bus, gen("ROR", "hy1"), "hy1", 100.0)
-    PFP.make_hydro_reservoir!(sys, reg, bus, gen("HYDRO", "hy2"), "hy2", 100.0)
+    PFP.make_hydro_dispatch!(sys, reg, bus, gen("HYDRO", "hy2"), "hy2", 100.0)
     PFP.make_renewable_dispatch!(sys, reg, bus, gen("WIND", "wind1"), "wind1", 100.0)
     PFP.make_renewable_nondispatch!(sys, reg, bus, gen("RTPV", "pv1"), "pv1", 100.0)
     storage = Dict{String, Any}(
@@ -618,7 +653,11 @@ end
 
 @testset "read_generation! requires a \"gen\" section" begin
     sys = PFP.OpenAPISystem(100.0)
-    @test_throws IS.DataFormatError PFP.read_generation!(sys, Dict{String, Any}())
+    @test_throws IS.DataFormatError PFP.read_generation!(
+        sys,
+        PFP.RecordedOutputs("matpower"),
+        Dict{String, Any}(),
+    )
 end
 
 @testset "read_generation! on a source with no \"storage\" section at all does not error" begin
@@ -626,7 +665,7 @@ end
     reg = PFP.get_registry(sys)
     _register_test_bus!(sys)
     data = Dict{String, Any}("gen" => Dict{String, Any}(), "bus" => Dict{String, Any}())
-    PFP.read_generation!(sys, data)
+    PFP.read_generation!(sys, PFP.RecordedOutputs("matpower"), data)
     @test isempty(PFP.get_components(sys, "ThermalStandard"))
 end
 
@@ -638,4 +677,81 @@ end
     doc = PFP.PC.read_document(path)
     @test length(PFP.PC.get_components(doc, "StandardLoad")) == 13
     @test length(PFP.PC.get_components(doc, "ThermalStandard")) == 7
+end
+
+@testset "a swing-bus machine carries no active power setpoint, whatever its generator type" begin
+    makers = (
+        ("ThermalStandard", PFP.make_thermal_generator!, Dict{String, Any}()),
+        ("HydroDispatch", PFP.make_hydro_dispatch!, Dict{String, Any}("type" => "ROR")),
+        ("RenewableDispatch", PFP.make_renewable_dispatch!,
+            Dict{String, Any}("type" => "WIND")),
+        ("RenewableNonDispatch", PFP.make_renewable_nondispatch!,
+            Dict{String, Any}("type" => "PV")),
+    )
+    for (type_name, maker, extra) in makers, swing in (true, false)
+        sys = PFP.OpenAPISystem(100.0)
+        reg = PFP.get_registry(sys)
+        bus = _register_test_bus!(sys)
+        d = Dict{String, Any}(
+            "mbase" => 100.0, "gen_status" => true, "pg" => 0.6, "qg" => 0.1,
+            "pmax" => 0.8, "pmin" => 0.0, "qmax" => 0.3, "qmin" => -0.3,
+            "swing_bus" => swing,
+        )
+        merge!(d, extra)
+        maker(sys, reg, bus, d, "g1", 100.0)
+        gen = only(PFP.get_components(sys, type_name))
+        if swing
+            @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        else
+            @test PFP.get_value(gen, :active_power_setpoint) ≈ 60.0
+        end
+        @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 10.0
+    end
+end
+
+@testset "only machines at a type-3 bus lose their active power setpoint" begin
+    sys = PFP.build_openapi_system(fourteen_bus_pm_data())
+    data = fourteen_bus_pm_data().data
+    swing_ids = Set(
+        PFP.get_value(_bus_component(sys, n), :id) for (n, b) in data["bus"] if
+        b["bus_type"] == 3
+    )
+    @test !isempty(swing_ids)
+    gens = PFP.get_components(sys, "ThermalStandard")
+    @test any(g -> PFP.get_value(g, :bus) in swing_ids, gens)
+    @test any(g -> !(PFP.get_value(g, :bus) in swing_ids), gens)
+    for gen in gens
+        if PFP.get_value(gen, :bus) in swing_ids
+            @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        else
+            d = only(
+                v for v in values(data["gen"]) if
+                PFP._get_pm_dict_name(v) == PFP.get_value(gen, :name)
+            )
+            @test PFP.get_value(gen, :active_power_setpoint) ≈
+                  d["pg"] * PFP.get_base_power(sys)
+        end
+    end
+end
+
+@testset "an area-slack machine keeps its setpoint, the type-3 machine loses it" begin
+    pm_data =
+        PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_area_slack_variants.raw"))
+    sys = PFP.build_openapi_system(pm_data)
+    @test PFP.get_value(_bus_component(sys, 2), :bustype) == "SLACK"
+    @test isnothing(
+        PFP.get_value(_machine_at(sys, "ThermalStandard", 1),
+            :active_power_setpoint),
+    )
+    @test PFP.get_value(_machine_at(sys, "ThermalStandard", 2), :active_power_setpoint) ≈
+          30.0
+end
+
+@testset "an out-of-service machine at the type-3 bus keeps its setpoint" begin
+    pm = PFP.PowerModelsData(joinpath(@__DIR__, "fixtures", "v35_area_slack_variants.raw"))
+    machine = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 1)
+    machine["gen_status"] = 0
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_machine_at(sys, "ThermalStandard", 1), :active_power_setpoint) ≈
+          machine["pg"] * PFP.get_base_power(sys)
 end

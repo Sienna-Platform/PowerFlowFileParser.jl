@@ -267,7 +267,8 @@ function make_source_from_generator!(
     set_value!(component, :bus, bus_id)
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_source_cost())
-    set_value!(component, :active_power_setpoint, pm_gen["pg"] * sys_mbase, "MW")
+    set_value!(component, :active_power_setpoint,
+        _active_power_setpoint(pm_gen, pm_gen["pg"] * sys_mbase), "MW")
     set_value!(component, :reactive_power_setpoint,
         _reactive_power_setpoint(pm_gen, pm_gen["qg"] * sys_mbase), "MVAr")
     set_value!(component, :parameter_units, "COMPONENT_BASE")
