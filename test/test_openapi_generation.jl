@@ -140,34 +140,41 @@ function _machine_at(sys, type_name::AbstractString, number::Int)
     )
 end
 
-@testset "a machine with qmin == qmax does not regulate: QG stays its reactive power setpoint" begin
-    sys = _fourteen_bus_system_with_pv_machine("qmin" => 0.5, "qmax" => 0.5)
-    gen = _machine_at(sys, "ThermalStandard", 110)
-    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 2708.623
-    @test _matches_nt(PFP.get_value(gen, :reactive_power_limits), (min = 50.0, max = 50.0))
+@testset "a machine at a PV bus with equal or reversed Q limits regulates, limits as written" begin
+    for (qmin, qmax) in ((0.5, 0.5), (0.5, -0.5))
+        sys = _fourteen_bus_system_with_pv_machine("qmin" => qmin, "qmax" => qmax)
+        gen = _machine_at(sys, "ThermalStandard", 110)
+        @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
+        @test _matches_nt(
+            PFP.get_value(gen, :reactive_power_limits),
+            (min = 100 * qmin, max = 100 * qmax),
+        )
+    end
 end
 
-@testset "a machine with qmax < qmin does not regulate and parses: QG stays its setpoint" begin
-    sys = _fourteen_bus_system_with_pv_machine("qmin" => 0.5, "qmax" => -0.5)
-    gen = _machine_at(sys, "ThermalStandard", 110)
-    @test PFP.get_value(gen, :reactive_power_setpoint) ≈ 2708.623
-    @test _matches_nt(PFP.get_value(gen, :reactive_power_limits), (min = 50.0, max = -50.0))
-end
-
-@testset "a synchronous condenser with qmin == qmax gets control_mode FIXED" begin
-    sys = _fourteen_bus_system_with_pv_machine(
-        "qmin" => 0.5, "qmax" => 0.5, "fuel" => "SYNC_COND", "type" => "SYNC_COND",
+@testset "a synchronous condenser's control mode follows regulation, not its Q limits" begin
+    # QG of the machine at PV bus 110 is 2708.623 MVAr.
+    for (label, fields, control_mode, setpoint) in (
+        ("qmax > qmin", ("qmin" => -0.5, "qmax" => 0.5), "VOLTAGE", nothing),
+        ("qmin == qmax", ("qmin" => 0.5, "qmax" => 0.5), "VOLTAGE", nothing),
+        ("qmin == qmax, WMOD 3",
+            ("qmin" => 0.5, "qmax" => 0.5, "m_control_mode" => 3), "FIXED", 2708.623),
+        ("qmin == qmax, out of service",
+            ("qmin" => 0.5, "qmax" => 0.5, "gen_status" => 0), "FIXED", 2708.623),
     )
-    condenser = _machine_at(sys, "SynchronousCondenser", 110)
-    @test PFP.get_value(condenser, :control_mode) == "FIXED"
-    @test PFP.get_value(condenser, :reactive_power_setpoint) ≈ 2708.623
-
-    sys = _fourteen_bus_system_with_pv_machine(
-        "qmin" => -0.5, "qmax" => 0.5, "fuel" => "SYNC_COND", "type" => "SYNC_COND",
-    )
-    condenser = _machine_at(sys, "SynchronousCondenser", 110)
-    @test PFP.get_value(condenser, :control_mode) == "VOLTAGE"
-    @test isnothing(PFP.get_value(condenser, :reactive_power_setpoint))
+        @testset "$label" begin
+            sys = _fourteen_bus_system_with_pv_machine(
+                "fuel" => "SYNC_COND", "type" => "SYNC_COND", fields...,
+            )
+            condenser = _machine_at(sys, "SynchronousCondenser", 110)
+            @test PFP.get_value(condenser, :control_mode) == control_mode
+            if isnothing(setpoint)
+                @test isnothing(PFP.get_value(condenser, :reactive_power_setpoint))
+            else
+                @test PFP.get_value(condenser, :reactive_power_setpoint) ≈ setpoint
+            end
+        end
+    end
 end
 
 @testset "ThermalStandard fields are per-unit-on-own-mbase under COMPONENT_BASE, mbase != sys_mbase" begin
@@ -754,4 +761,28 @@ end
     sys = PFP.build_openapi_system(pm)
     @test PFP.get_value(_machine_at(sys, "ThermalStandard", 1), :active_power_setpoint) ≈
           machine["pg"] * PFP.get_base_power(sys)
+end
+
+@testset "machines with equal Q limits at the type-3 bus regulate it and have no setpoints" begin
+    # REF bus 101 holds two machines with VS 1.0.
+    pm = fourteen_bus_pm_data()
+    machines = [g for g in values(pm.data["gen"]) if g["gen_bus"] == 101]
+    @test length(machines) == 2
+    for machine in machines
+        machine["qmin"] = 0.5
+        machine["qmax"] = 0.5
+    end
+    sys = PFP.build_openapi_system(pm)
+    @test PFP.get_value(_bus_component(sys, 101), :bustype) == "REF"
+    @test PFP.get_value(_bus_component(sys, 101), :voltage_setpoint) == 1.0
+    bus_id = PFP.get_value(_bus_component(sys, 101), :id)
+    gens = [
+        g for g in PFP.get_components(sys, "ThermalStandard") if
+        PFP.get_value(g, :bus) == bus_id
+    ]
+    @test length(gens) == 2
+    for gen in gens
+        @test isnothing(PFP.get_value(gen, :active_power_setpoint))
+        @test isnothing(PFP.get_value(gen, :reactive_power_setpoint))
+    end
 end

@@ -83,13 +83,14 @@ the document PowerSystems' `ComponentBaseUnit` importer expects. Keyword argumen
 reader unconsumed.
 
 The document holds the inputs of the case.
-A machine regulates a bus voltage when it is in service, sits at a bus of type 2 or 3, has a
-machine control mode (`WMOD`) other than 2 or 3, and has a reactive power range with `qmax`
-greater than `qmin`, both finite.
+A machine regulates a bus voltage when it is in service, sits at a bus of type 2 or 3, and has
+a machine control mode (`WMOD`) other than 2 or 3.
 It then writes no reactive power setpoint.
 Its voltage setpoint lands on the bus it regulates.
-A PV or REF bus can end with no `voltage_setpoint` although a machine sits at it, when that
-machine has no reactive power range.
+Its reactive power limits are recorded as written and play no part in this rule; the power
+flow decides whether to enforce them.
+A PV or REF bus can end with no `voltage_setpoint` when no device regulates it, for example
+when its machines are out of service, have `WMOD` 2 or 3, or regulate another bus.
 An in-service machine at a bus of type 3 has no active power setpoint.
 A machine at an area-slack bus and the renewables made from `DGEN` load records keep theirs.
 Bus types are the file's codes, except that an area-slack bus is typed SLACK.

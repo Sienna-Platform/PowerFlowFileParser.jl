@@ -347,47 +347,70 @@ function _acbus(sys, number::Int)
     )
 end
 
-@testset "a machine with qmin == qmax does not regulate" begin
-    pm, gen = _fourteen_bus_pm_with_pv_machine()
-    gen["qmin"] = 0.5
-    gen["qmax"] = 0.5
-    @test !PFP._regulates_voltage(gen)
-    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
-    sys = PFP.build_openapi_system(pm)
-    @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
-    @test PFP.get_value(_acbus(sys, 110), :bustype) == "PV"
+"""The `field` of the `type_name` component called `name`."""
+function _component_value(sys, type_name::String, name::String, field::Symbol)
+    component = only(
+        c for c in PFP.get_components(sys, type_name) if PFP.get_value(c, :name) == name
+    )
+    return PFP.get_value(component, field)
 end
 
-@testset "a machine with qmax < qmin does not regulate and parses" begin
-    pm, gen = _fourteen_bus_pm_with_pv_machine()
-    gen["qmin"] = 0.5
-    gen["qmax"] = -0.5
-    @test !PFP._regulates_voltage(gen)
-    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
-    sys = PFP.build_openapi_system(pm)
-    @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+@testset "a machine at a PV bus regulates whatever its reactive limits" begin
+    # QG of the machine at bus 110 is 2708.623 MVAr; regulating, it has no Q setpoint.
+    for (label, qmin, qmax) in (
+        ("qmax > qmin", -0.5, 0.5),
+        ("qmin == qmax", 0.5, 0.5),
+        ("both limits zero", 0.0, 0.0),
+        ("qmax < qmin", 0.5, -0.5),
+    )
+        @testset "$label" begin
+            pm, gen = _fourteen_bus_pm_with_pv_machine()
+            gen["qmin"] = qmin
+            gen["qmax"] = qmax
+            gen["vg"] = 1.03
+            @test PFP._gen_regulates_voltage(PFP._bus_types(pm.data), gen)
+            @test PFP._bus_voltage_setpoints(pm.data) ==
+                  Dict(101 => 1.0, 108 => 1.0, 110 => 1.03)
+            sys = PFP.build_openapi_system(pm)
+            @test PFP.get_value(_acbus(sys, 110), :bustype) == "PV"
+            @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.03
+            @test isnothing(
+                _component_value(
+                    sys, "ThermalStandard", "generator-110-1", :reactive_power_setpoint,
+                ),
+            )
+        end
+    end
 end
 
-@testset "a machine with a non-finite limit does not regulate" begin
+@testset "a machine with a non-finite reactive limit regulates" begin
     for (qmin, qmax) in ((-Inf, 0.5), (-0.5, Inf), (-Inf, Inf), (NaN, 0.5), (-0.5, NaN))
         pm, gen = _fourteen_bus_pm_with_pv_machine()
         gen["qmin"] = qmin
         gen["qmax"] = qmax
-        @test !PFP._regulates_voltage(gen)
-        @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
+        gen["vg"] = 1.03
+        @test PFP._gen_regulates_voltage(PFP._bus_types(pm.data), gen)
+        @test PFP._bus_voltage_setpoints(pm.data) ==
+              Dict(101 => 1.0, 108 => 1.0, 110 => 1.03)
     end
 end
 
-@testset "a machine with qmax > qmin and WMOD 0 regulates" begin
-    pm, gen = _fourteen_bus_pm_with_pv_machine()
-    gen["m_control_mode"] = 0
-    gen["qmin"] = -0.5
-    gen["qmax"] = 0.5
-    gen["vg"] = 1.03
-    @test PFP._regulates_voltage(gen)
-    @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0, 110 => 1.03)
-    sys = PFP.build_openapi_system(pm)
-    @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.03
+@testset "a machine with WMOD 2 or 3 does not regulate, whatever its reactive limits" begin
+    for mode in (2, 3), (qmin, qmax) in ((-0.5, 0.5), (0.5, 0.5))
+        @testset "WMOD $mode, limits ($qmin, $qmax)" begin
+            pm, gen = _fourteen_bus_pm_with_pv_machine()
+            gen["m_control_mode"] = mode
+            gen["qmin"] = qmin
+            gen["qmax"] = qmax
+            @test !PFP._gen_regulates_voltage(PFP._bus_types(pm.data), gen)
+            @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
+            sys = PFP.build_openapi_system(pm)
+            @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+            @test _component_value(
+                sys, "ThermalStandard", "generator-110-1", :reactive_power_setpoint,
+            ) ≈ 2708.623
+        end
+    end
 end
 
 """The 14-bus fixture's machine `id` at bus `bus`."""
@@ -528,6 +551,39 @@ end
     )
 end
 
+@testset "two machines with equal reactive limits and different VS conflict" begin
+    # Each edit is (bus, machine id, regulated bus, VS); every edited machine gets
+    # qmin == qmax.
+    for (label, edits, message) in (
+        ("two local machines at REF bus 101",
+            ((101, "1", 0, 1.02), (101, "2", 0, 1.03)),
+            "Bus 101 is regulated to two different voltages: " *
+            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.02 pu, " *
+            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu"),
+        ("a remote and a local machine on PV bus 110",
+            ((108, "1", 110, 1.03), (110, "1", 0, 1.02)),
+            "Bus 110 is regulated to two different voltages: " *
+            "generator 'generator-108-1' at bus 108 (regulated bus 110) asks for 1.03 pu, " *
+            "generator 'generator-110-1' at bus 110 (regulated bus 110) asks for 1.02 pu"),
+    )
+        @testset "$label" begin
+            pm = fourteen_bus_pm_data()
+            for (bus, id, regulated, vs) in edits
+                merge!(
+                    _fourteen_bus_machine(pm, bus, id),
+                    Dict{String, Any}(
+                        "qmin" => 0.5, "qmax" => 0.5,
+                        "regulated_bus_number" => regulated, "vg" => vs,
+                    ),
+                )
+            end
+            err = _build_error(pm)
+            @test err isa IS.DataFormatError
+            @test string(err) == string(IS.DataFormatError(message))
+        end
+    end
+end
+
 @testset "two machines with the same VS do not conflict" begin
     pm = fourteen_bus_pm_data()
     _fourteen_bus_machine(pm, 101, "1")["vg"] = 1.0
@@ -545,12 +601,22 @@ function _missing_regulated_bus_message(device::String, number::Int)
 end
 
 @testset "a regulating machine whose regulated bus is not in the case is an error" begin
-    pm = fourteen_bus_pm_data()
-    _fourteen_bus_machine(pm, 110, "1")["regulated_bus_number"] = 99999
-    err = _build_error(pm)
-    @test err isa IS.DataFormatError
-    @test string(err) ==
-          _missing_regulated_bus_message("generator 'generator-110-1' at bus 110", 99999)
+    for (label, fields) in (
+        ("with qmax > qmin", Dict{String, Any}()),
+        ("with qmin == qmax", Dict{String, Any}("qmin" => 0.5, "qmax" => 0.5)),
+    )
+        @testset "$label" begin
+            pm = fourteen_bus_pm_data()
+            machine = _fourteen_bus_machine(pm, 110, "1")
+            machine["regulated_bus_number"] = 99999
+            merge!(machine, fields)
+            err = _build_error(pm)
+            @test err isa IS.DataFormatError
+            @test string(err) == _missing_regulated_bus_message(
+                "generator 'generator-110-1' at bus 110", 99999,
+            )
+        end
+    end
 end
 
 @testset "a FACTS device whose regulated bus is not in the case is an error" begin
@@ -619,14 +685,6 @@ function _build_with_missing_bus_warning(pm)
     )
 end
 
-"""The `field` of the `type_name` component called `name`."""
-function _component_value(sys, type_name::String, name::String, field::Symbol)
-    component = only(
-        c for c in PFP.get_components(sys, type_name) if PFP.get_value(c, :name) == name
-    )
-    return PFP.get_value(component, field)
-end
-
 @testset "a machine that does not regulate keeps its own bus for a missing regulated bus" begin
     # Bus 102 is PQ; bus 110 is PV, and its only machine regulates it until edited.
     for (kind, bus, fields, setpoints) in (
@@ -635,8 +693,6 @@ end
             Dict(101 => 1.0, 108 => 1.0)),
         ("with WMOD 3", 110, Dict{String, Any}("m_control_mode" => 3),
             Dict(101 => 1.0, 108 => 1.0)),
-        ("with no reactive power range", 110,
-            Dict{String, Any}("qmin" => 0.5, "qmax" => 0.5), Dict(101 => 1.0, 108 => 1.0)),
         ("out of service", 110, Dict{String, Any}("gen_status" => 0),
             Dict(101 => 1.0, 108 => 1.0)),
     )
@@ -748,8 +804,9 @@ end
 end
 
 @testset "bus types are the file's" begin
-    # Bus 102 turns PV with a machine that has no Q range, bus 111 turns PV with its only
-    # machine out of service, and an AREA record makes PV bus 110 its area slack.
+    # Bus 102 turns PV with a machine whose QT equals QB, which regulates it to VS 1.0;
+    # bus 111 turns PV with its only machine out of service, and an AREA record makes PV
+    # bus 110 its area slack.
     pm = _edited_fourteen_bus(
         "   102,'BUS 102     ', 138.0000,1," => "   102,'BUS 102     ', 138.0000,2,",
         "   102,'1 ',   300.000,   -50.000,  9999.000, -9999.000," => "   102,'1 ',   300.000,   -50.000,    50.000,    50.000,",
@@ -762,7 +819,7 @@ end
     @test _fourteen_bus_machine(pm, 111, "1")["gen_status"] == 0
     sys = PFP.build_openapi_system(pm)
     @test PFP.get_value(_acbus(sys, 102), :bustype) == "PV"
-    @test isnothing(PFP.get_value(_acbus(sys, 102), :voltage_setpoint))
+    @test PFP.get_value(_acbus(sys, 102), :voltage_setpoint) == 1.0
     @test PFP.get_value(_acbus(sys, 111), :bustype) == "PV"
     @test isnothing(PFP.get_value(_acbus(sys, 111), :voltage_setpoint))
     @test PFP.get_value(_acbus(sys, 110), :bustype) == "SLACK"

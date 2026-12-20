@@ -343,8 +343,9 @@ end
     @test q[ids[2]] ≈ 5.0 / 50.0
 end
 
-@testset "Generators: a machine without a Q range has rows" begin
-    # Equal limits, then reversed limits, on the generator at bus 2 (per unit on 50 MVA).
+@testset "Generators: a machine with equal or reversed Q limits has rows" begin
+    # Equal limits, then reversed limits, on the generator at PV bus 2 (per unit on 50 MVA).
+    # It regulates, so its QG of 5 MVAr is a Q row and not a System setpoint.
     for (qmin, qmax) in ((0.1, 0.1), (0.2, -0.2))
         pm = PFP.PowerModelsData(GENERATORS_MATPOWER)
         pm.data["gen"][2]["qmin"] = qmin
@@ -352,13 +353,14 @@ end
         dir = mktempdir()
         sys = PFP.write_power_flow_case(dir, pm)
         ids = _gen_ids_by_bus(sys)
-        setpoint = PFP.get_value(
-            _gen_component(sys, "ThermalStandard", ids[2]), :reactive_power_setpoint)
-        @test setpoint ≈ 5.0
+        @test isnothing(
+            PFP.get_value(
+                _gen_component(sys, "ThermalStandard", ids[2]), :reactive_power_setpoint),
+        )
         reader = _reader(dir)
         for (entry, axis, value) in (
             ("PowerFlowGeneratorReactivePower", "ThermalStandard__reactive_power",
-                setpoint / 50.0),
+                5.0 / 50.0),
             ("PowerFlowGeneratorActivePower", "ThermalStandard__active_power",
                 30.0 / 50.0),
         )
