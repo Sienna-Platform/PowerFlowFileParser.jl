@@ -30,7 +30,8 @@ PowerFlowFileParser.jl applies the following conventions when parsing MATPOWER a
   - **Transformer Data**: Stored in device base per-unit system.
   - **Transformer Susceptance**: MATPOWER transformer susceptance is split evenly between `from` and `to` ends to match PSS/E modeling.
   - **Tap Settings**: Automatically corrects tap values to be within defined ranges (mirrors PSS/E internal behavior not reflected in RAW files).
-  - **Voltage Control Without a Controlled Bus**: A PSS/E transformer winding with `COD = 1` and `CONT = 0` is read as disabled voltage control (`COD = -1`) with no regulated bus, and `build_openapi_system` gives one warning that counts these windings and names the first five.
+  - **Voltage Control Without a Controlled Bus**: A PSS/E transformer winding with `COD = 1` and `CONT = 0` is read as disabled voltage control (`COD = -1`) with no regulated bus.
+    The parser logs a warning for each such winding, naming the transformer and the winding.
   - **Multi-Section Lines**: Parsed as individual line segments with intermediate "dummy buses" added to the network.
   - **PSS/E v34 field order**: v34 files share v35's section layout but keep the v33 field order in LOAD, GENERATOR, TWO-TERMINAL DC, VSC converter, FACTS, SWITCHED SHUNT and transformer winding records, with the v34 fields (`NREG`, `NDR`/`NDI`, `DGENP`/`DGENQ`/`DGENM`, winding `NOD`) appended at the end. The version is read from the `REV` header field; `@!` column comments are ignored.
   - **Geographic Data** (PSS/E v34 and v35): Substation coordinates automatically parsed when available.

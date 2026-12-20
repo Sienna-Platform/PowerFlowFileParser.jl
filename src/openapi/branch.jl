@@ -224,11 +224,10 @@ PSS/E's `RMI`/`RMA` and `VMI`/`VMA` arrive already in the unit the objective imp
 tap-ratio default and nothing else, so `VM_PRESENT`/`RM_PRESENT` decide what may be written:
 `controlled_voltage_limits` and `tap_ratio_limits` take the default when the file omitted
 them, while an omitted power band or angle band stays absent rather than carrying a
-fabricated value. `record` names the site in the inverted-limits warnings.
+fabricated value. `record` names the site in the warnings.
 
 Enabled voltage control (`COD = 1`) with `CONT = 0` names no controlled bus. The winding is
-read as disabled voltage control (`COD = -1`) and recorded for
-[`_warn_windings_without_controlled_bus`](@ref).
+read as disabled voltage control (`COD = -1`), with a warning.
 """
 function _set_transformer_control_fields!(
     circuit,
@@ -244,8 +243,8 @@ function _set_transformer_control_fields!(
     if cod == 1 && iszero(cont)
         # Solved industrial cases support the reading of disabled regulation when nonzero
         # CONT is not provided.
+        @warn "Transformer $record winding $suffix has voltage control enabled (COD$suffix = 1) but CONT$suffix = 0 names no controlled bus; reading it as disabled (COD$suffix = -1)"
         cod = -1
-        record_winding_without_controlled_bus!(reg, record, suffix)
     end
     objective = _transformer_control_objective(cod)
     set_value!(circuit, :control_objective, objective)
@@ -861,34 +860,5 @@ function read_3w_transformers!(sys::OpenAPISystem, data::Dict; kwargs...)
         )
         record_source!(reg, "3w_transformer", d_key)
     end
-    return
-end
-
-const _MAX_LISTED_WINDINGS = 5
-
-"""
-Warn once, after every transformer is read, about the windings read as disabled voltage
-control because they name no controlled bus: the warning gives their count and names the
-first `_MAX_LISTED_WINDINGS`.
-"""
-function _warn_windings_without_controlled_bus(sys::OpenAPISystem)
-    windings = get_windings_without_controlled_bus(get_registry(sys))
-    if isempty(windings)
-        return
-    end
-    listed = join(
-        (
-            "$record winding $suffix" for
-            (record, suffix) in first(windings, _MAX_LISTED_WINDINGS)
-        ),
-        ", ",
-    )
-    unlisted = length(windings) - _MAX_LISTED_WINDINGS
-    if unlisted > 0
-        listed *= ", and $unlisted more"
-    end
-    @warn "Voltage control is treated as disabled (COD = -1) on $(length(windings)) " *
-          "transformer winding(s) with COD = 1 and CONT = 0, because the controlled bus " *
-          "is not given: $listed"
     return
 end

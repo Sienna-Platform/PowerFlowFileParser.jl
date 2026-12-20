@@ -13,8 +13,6 @@ Id allocation is delegated to `document` rather than kept in a second counter th
 drift from the document's own. Not serialized: every lookup index here is recoverable
 from the emitted document. `dynamic_injectors` maps a static generator name to the id of its
 dynamic injection, set before the generator is staged so the generator can name it.
-`windings_without_controlled_bus` lists, as `(transformer, winding)`, each transformer
-winding whose voltage control names no controlled bus, in reading order.
 """
 struct IdRegistry
     document::PC.SystemDocument
@@ -24,7 +22,6 @@ struct IdRegistry
     by_source::Dict{Tuple{String, Any}, Int}
     last_registered::Base.RefValue{Int}
     dynamic_injectors::Dict{String, Int}
-    windings_without_controlled_bus::Vector{Tuple{String, Int}}
 end
 
 function IdRegistry(document::PC.SystemDocument)
@@ -36,7 +33,6 @@ function IdRegistry(document::PC.SystemDocument)
         Dict{Tuple{String, Any}, Int}(),
         Ref(0),
         Dict{String, Int}(),
-        Tuple{String, Int}[],
     )
 end
 
@@ -157,18 +153,6 @@ function find_by_name(reg::IdRegistry, type_names, name::AbstractString)
     end
     return matches[1]
 end
-
-"""Record winding `suffix` of transformer `record` as voltage control with no controlled bus."""
-function record_winding_without_controlled_bus!(
-    reg::IdRegistry,
-    record::AbstractString,
-    suffix::Int,
-)
-    push!(reg.windings_without_controlled_bus, (String(record), suffix))
-    return
-end
-
-get_windings_without_controlled_bus(reg::IdRegistry) = reg.windings_without_controlled_bus
 
 """
 Bus id for a regulated-bus reference stated as a bus number, or `nothing` for the device's

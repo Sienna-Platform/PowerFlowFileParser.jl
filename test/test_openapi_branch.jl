@@ -345,12 +345,18 @@ function _control_snapshot(circuit)
     )
 end
 
+_disabled_control_warning(record::AbstractString, suffix::Int) =
+    "Transformer $record winding $suffix has voltage control enabled (COD$suffix = 1) " *
+    "but CONT$suffix = 0 names no controlled bus; reading it as disabled (COD$suffix = -1)"
+
 @testset "TransformerCircuit: voltage control with no controlled bus reads as disabled" begin
     bands = Dict{String, Any}(
         "RMI1" => 0.95, "RMA1" => 1.05, "VMI1" => 0.98, "VMA1" => 1.02, "NTP1" => 17,
     )
     disabled = _control_snapshot(
-        _control_test_circuit(merge(bands, Dict{String, Any}("COD1" => -1, "CONT1" => 0))),
+        @test_logs min_level = Logging.Warn _control_test_circuit(
+            merge(bands, Dict{String, Any}("COD1" => -1, "CONT1" => 0)),
+        )
     )
     @test disabled.control_objective == "VOLTAGE_DISABLED"
     @test isnothing(disabled.regulated_bus)
@@ -359,9 +365,13 @@ end
           ((min = 0.95, max = 1.05), nothing, (min = 0.98, max = 1.02), nothing, nothing)
     for enabled in
         (Dict{String, Any}("COD1" => 1, "CONT1" => 0), Dict{String, Any}("COD1" => 1))
-        @test _control_snapshot(_control_test_circuit(merge(bands, enabled))) == disabled
+        circuit = @test_logs (:warn, _disabled_control_warning("test_xfmr", 1)) min_level =
+            Logging.Warn _control_test_circuit(merge(bands, enabled))
+        @test _control_snapshot(circuit) == disabled
     end
-    regulating = _control_test_circuit(Dict{String, Any}("COD1" => 1, "CONT1" => 2))
+    regulating = @test_logs min_level = Logging.Warn _control_test_circuit(
+        Dict{String, Any}("COD1" => 1, "CONT1" => 2),
+    )
     @test PFP.get_value(regulating, :control_objective) == "VOLTAGE"
     @test !isnothing(PFP.get_value(regulating, :regulated_bus))
 end
@@ -383,18 +393,20 @@ function _fourteen_bus_with_cod(cod::Int)
     return pm
 end
 
-_disabled_control_warning(count::Int, listed::AbstractString) =
-    "Voltage control is treated as disabled (COD = -1) on $count transformer " *
-    "winding(s) with COD = 1 and CONT = 0, because the controlled bus is not given: $listed"
-
-@testset "build: one warning for every winding whose voltage control has no controlled bus" begin
-    listed =
-        "BUS 109-BUS 104-i_1 winding 1, BUS 106-BUS 105-i_1 winding 1, " *
-        "BUS 110-BUS 109-i_1 winding 1, BUS 109-BUS 104-BUS 107-i_1 winding 1, " *
-        "BUS 109-BUS 104-BUS 107-i_1 winding 2, and 4 more"
+@testset "build: every winding with COD = 1 and CONT = 0 warns and builds as COD = -1" begin
+    two_winding = ("BUS 109-BUS 104-i_1", "BUS 106-BUS 105-i_1", "BUS 110-BUS 109-i_1")
+    three_winding = ("BUS 109-BUS 104-BUS 107-i_1", "BUS 113-BUS 110-BUS 114-i_1")
+    windings = vcat(
+        [(name, 1) for name in two_winding],
+        [(name, suffix) for name in three_winding for suffix in 1:3],
+    )
+    warnings = ((:warn, _disabled_control_warning(w...)) for w in windings)
     enabled_pm, disabled_pm = _fourteen_bus_with_cod(1), _fourteen_bus_with_cod(-1)
-    enabled = @test_logs (:warn, _disabled_control_warning(9, listed)) min_level =
-        Logging.Warn PFP.build_openapi_system(enabled_pm)
+    enabled = @test_logs(
+        warnings...,
+        min_level = Logging.Warn,
+        PFP.build_openapi_system(enabled_pm),
+    )
     disabled = @test_logs min_level = Logging.Warn PFP.build_openapi_system(disabled_pm)
     by_id(sys) =
         sort(PFP.get_components(sys, "TransformerCircuit"); by = c -> PFP.get_value(c, :id))
@@ -404,6 +416,27 @@ _disabled_control_warning(count::Int, listed::AbstractString) =
         @test _control_snapshot(e).control_objective == "VOLTAGE_DISABLED"
         @test _control_snapshot(e) == _control_snapshot(d)
     end
+end
+
+@testset "build: one warning for each winding with COD = 1 and CONT = 0, none for the others" begin
+    pm = _fourteen_bus_with_cod(-1)
+    two_winding(f_bus, t_bus) = only(
+        d for d in values(pm.data["branch"]) if
+        d["transformer"] && (d["f_bus"], d["t_bus"]) == (f_bus, t_bus)
+    )
+    three_winding(primary) = only(
+        d for d in values(pm.data["3w_transformer"]) if d["bus_primary"] == primary
+    )
+    two_winding(106, 105)["COD1"] = 1
+    three_winding(109)["COD2"] = 1
+    regulating = two_winding(109, 104)
+    regulating["COD1"] = 1
+    regulating["CONT1"] = 104
+    warnings = (
+        (:warn, _disabled_control_warning("BUS 106-BUS 105-i_1", 1)),
+        (:warn, _disabled_control_warning("BUS 109-BUS 104-BUS 107-i_1", 2)),
+    )
+    @test_logs(warnings..., min_level = Logging.Warn, PFP.build_openapi_system(pm))
 end
 
 function _three_winding_circuit(sys, name::AbstractString, suffix::Int)
@@ -436,10 +469,12 @@ end
             @test (d["COD$suffix"], d["CONT$suffix"]) == (1, 0)
             stated_disabled.data["3w_transformer"][key]["COD$suffix"] = -1
         end
-        listed = join(("$name winding $suffix" for (_, name, suffix) in windings), ", ")
+        warnings = (
+            (:warn, _disabled_control_warning(name, suffix)) for
+            (_, name, suffix) in windings
+        )
         sys =
-            @test_logs (:warn, _disabled_control_warning(length(windings), listed)) min_level =
-                Logging.Warn PFP.build_openapi_system(pm)
+            @test_logs(warnings..., min_level = Logging.Warn, PFP.build_openapi_system(pm))
         disabled = @test_logs min_level = Logging.Warn PFP.build_openapi_system(
             stated_disabled,
         )
