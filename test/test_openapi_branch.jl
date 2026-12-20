@@ -320,26 +320,139 @@ function _control_test_circuit(d::Dict; power_units = "COMPONENT_BASE")
     return only(PFP.get_components(sys, "TransformerCircuit"))
 end
 
-@testset "TransformerCircuit: enabled voltage control needs a controlled bus" begin
-    @test_throws r"Transformer test_xfmr winding 1 .*COD1 = 1.*CONT1 = 0" _control_test_circuit(
-        Dict{String, Any}("COD1" => 1),
-    )
-    @test_throws r"CONT1 = 0" _control_test_circuit(
-        Dict{String, Any}("COD1" => 1, "CONT1" => 0),
-    )
-    disabled = _control_test_circuit(Dict{String, Any}("COD1" => -1))
-    @test PFP.get_value(disabled, :control_objective) == "VOLTAGE_DISABLED"
-    @test isnothing(PFP.get_value(disabled, :regulated_bus))
-    enabled = _control_test_circuit(Dict{String, Any}("COD1" => 1, "CONT1" => 2))
-    @test !isnothing(PFP.get_value(enabled, :regulated_bus))
-end
-
 const _BAND_FIELDS = (
     :tap_ratio_limits, :phase_angle_limits, :controlled_voltage_limits,
     :controlled_reactive_power_flow_limits, :controlled_active_power_flow_limits,
 )
 _absent_bands(circuit) =
     Tuple(f for f in _BAND_FIELDS if PFP.get_value(circuit, f) isa PFP.IC.Absent)
+
+function _band_values(band)
+    if band isa PFP.IC.Absent
+        return nothing
+    end
+    return (min = PFP.get_value(band, :min), max = PFP.get_value(band, :max))
+end
+
+"""Every control field of a circuit as plain values, so two circuits compare with `==`."""
+function _control_snapshot(circuit)
+    return (
+        control_objective = PFP.get_value(circuit, :control_objective),
+        regulated_bus = PFP.get_value(circuit, :regulated_bus),
+        regulated_bus_orientation = PFP.get_value(circuit, :regulated_bus_orientation),
+        number_of_tap_positions = PFP.get_value(circuit, :number_of_tap_positions),
+        bands = Tuple(_band_values(PFP.get_value(circuit, f)) for f in _BAND_FIELDS),
+    )
+end
+
+@testset "TransformerCircuit: voltage control with no controlled bus reads as disabled" begin
+    bands = Dict{String, Any}(
+        "RMI1" => 0.95, "RMA1" => 1.05, "VMI1" => 0.98, "VMA1" => 1.02, "NTP1" => 17,
+    )
+    disabled = _control_snapshot(
+        _control_test_circuit(merge(bands, Dict{String, Any}("COD1" => -1, "CONT1" => 0))),
+    )
+    @test disabled.control_objective == "VOLTAGE_DISABLED"
+    @test isnothing(disabled.regulated_bus)
+    @test disabled.regulated_bus_orientation == "UNDEFINED"
+    @test disabled.bands ==
+          ((min = 0.95, max = 1.05), nothing, (min = 0.98, max = 1.02), nothing, nothing)
+    for enabled in
+        (Dict{String, Any}("COD1" => 1, "CONT1" => 0), Dict{String, Any}("COD1" => 1))
+        @test _control_snapshot(_control_test_circuit(merge(bands, enabled))) == disabled
+    end
+    regulating = _control_test_circuit(Dict{String, Any}("COD1" => 1, "CONT1" => 2))
+    @test PFP.get_value(regulating, :control_objective) == "VOLTAGE"
+    @test !isnothing(PFP.get_value(regulating, :regulated_bus))
+end
+
+"""The 14-bus fixture with `COD = cod` and `CONT = 0` on every transformer winding: three
+two-winding transformers and two three-winding ones, nine windings in all."""
+function _fourteen_bus_with_cod(cod::Int)
+    pm = fourteen_bus_pm_data()
+    for d in values(pm.data["branch"])
+        if d["transformer"]
+            d["COD1"] = cod
+            d["CONT1"] = 0
+        end
+    end
+    for d in values(pm.data["3w_transformer"]), suffix in 1:3
+        d["COD$suffix"] = cod
+        d["CONT$suffix"] = 0
+    end
+    return pm
+end
+
+_disabled_control_warning(count::Int, listed::AbstractString) =
+    "Voltage control is treated as disabled (COD = -1) on $count transformer " *
+    "winding(s) with COD = 1 and CONT = 0, because the controlled bus is not given: $listed"
+
+@testset "build: one warning for every winding whose voltage control has no controlled bus" begin
+    listed =
+        "BUS 109-BUS 104-i_1 winding 1, BUS 106-BUS 105-i_1 winding 1, " *
+        "BUS 110-BUS 109-i_1 winding 1, BUS 109-BUS 104-BUS 107-i_1 winding 1, " *
+        "BUS 109-BUS 104-BUS 107-i_1 winding 2, and 4 more"
+    enabled_pm, disabled_pm = _fourteen_bus_with_cod(1), _fourteen_bus_with_cod(-1)
+    enabled = @test_logs (:warn, _disabled_control_warning(9, listed)) min_level =
+        Logging.Warn PFP.build_openapi_system(enabled_pm)
+    disabled = @test_logs min_level = Logging.Warn PFP.build_openapi_system(disabled_pm)
+    by_id(sys) =
+        sort(PFP.get_components(sys, "TransformerCircuit"); by = c -> PFP.get_value(c, :id))
+    @test length(by_id(enabled)) == 9
+    for (e, d) in zip(by_id(enabled), by_id(disabled))
+        @test PFP.get_value(e, :arc) == PFP.get_value(d, :arc)
+        @test _control_snapshot(e).control_objective == "VOLTAGE_DISABLED"
+        @test _control_snapshot(e) == _control_snapshot(d)
+    end
+end
+
+function _three_winding_circuit(sys, name::AbstractString, suffix::Int)
+    field = (:primary_circuit, :secondary_circuit, :tertiary_circuit)[suffix]
+    transformer = only(
+        t for t in PFP.get_components(sys, "ThreeWindingTransformer") if
+        PFP.get_value(t, :name) == name
+    )
+    circuit_id = PFP.get_value(transformer, field)
+    return only(
+        c for c in PFP.get_components(sys, "TransformerCircuit") if
+        PFP.get_value(c, :id) == circuit_id
+    )
+end
+
+@testset "PSS/E three-winding fixtures: COD = 1 with CONT = 0 builds as COD = -1 on windings 1, 2 and 3" begin
+    fixtures = (
+        "case10_voltage_winding_correction.raw" => [
+            ("1", "BUS 102-BUS 104-BUS 103-i_1", 1),
+            ("2", "BUS 104-BUS 109-BUS 111-i_1", 1),
+            ("3", "BUS 108-BUS 110-BUS 109-i_1", 3),
+        ],
+        "case14_tap_correction.raw" => [("1", "BUS 109-BUS 104-BUS 107-i_1", 2)],
+    )
+    for (file, windings) in fixtures
+        pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, file))
+        stated_disabled = deepcopy(pm)
+        for (key, _, suffix) in windings
+            d = pm.data["3w_transformer"][key]
+            @test (d["COD$suffix"], d["CONT$suffix"]) == (1, 0)
+            stated_disabled.data["3w_transformer"][key]["COD$suffix"] = -1
+        end
+        listed = join(("$name winding $suffix" for (_, name, suffix) in windings), ", ")
+        sys =
+            @test_logs (:warn, _disabled_control_warning(length(windings), listed)) min_level =
+                Logging.Warn PFP.build_openapi_system(pm)
+        disabled = @test_logs min_level = Logging.Warn PFP.build_openapi_system(
+            stated_disabled,
+        )
+        for (_, name, suffix) in windings
+            circuit = _three_winding_circuit(sys, name, suffix)
+            @test PFP.get_value(circuit, :control_objective) == "VOLTAGE_DISABLED"
+            @test isnothing(PFP.get_value(circuit, :regulated_bus))
+            @test PFP.get_value(circuit, :regulated_bus_orientation) == "UNDEFINED"
+            @test _control_snapshot(circuit) ==
+                  _control_snapshot(_three_winding_circuit(disabled, name, suffix))
+        end
+    end
+end
 
 @testset "TransformerCircuit power-flow target band converts by the circuit's own base under COMPONENT_BASE" begin
     # COD1 = 3 (ACTIVE_POWER_FLOW) selects the angle band, written in radians, and the

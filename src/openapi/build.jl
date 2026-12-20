@@ -113,6 +113,7 @@ function _build_power_flow_case(
     read_generation!(sys, data; kwargs...)
     read_branches!(sys, rec, data; kwargs...)
     read_3w_transformers!(sys, data; kwargs...)
+    _warn_windings_without_controlled_bus(sys)
     read_switch_breaker!(sys, data; kwargs...)
     read_dc_branches!(sys, data; kwargs...)
     read_shunts!(sys, data; kwargs...)

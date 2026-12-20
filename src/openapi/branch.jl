@@ -186,10 +186,6 @@ Assign `regulated_bus` and `regulated_bus_orientation` from PSS/E `CONT`. Only t
 objectives regulate a bus. `|CONT|` is the bus number. The sign of `CONT` states the
 direction, and the schema keeps it only for a bus that is not an end of the arc: negative is
 `FROM`, positive is `TO`. A bus that is an end of the arc, or no `CONT`, is `UNDEFINED`.
-
-An enabled voltage objective (`COD = 1`) with `CONT = 0` names no bus to regulate, and PSS/E
-defines no default for it, so it is an error. A disabled one (`COD = -1`) regulates nothing
-now and may leave `CONT` blank.
 """
 function _set_transformer_regulated_bus!(
     circuit,
@@ -198,18 +194,7 @@ function _set_transformer_regulated_bus!(
     objective::AbstractString,
     from_id::Int,
     to_id::Int,
-    record::AbstractString,
-    suffix::Int,
 )
-    if objective == "VOLTAGE" && iszero(cont)
-        throw(
-            IS.DataFormatError(
-                "Transformer $record winding $suffix has voltage control enabled " *
-                "(COD$suffix = 1) but CONT$suffix = 0 names no bus to regulate; set " *
-                "CONT$suffix to the controlled bus number",
-            ),
-        )
-    end
     regulates = objective in ("VOLTAGE", "VOLTAGE_DISABLED") && !iszero(cont)
     if !regulates
         _set_nullable!(circuit, :regulated_bus, nothing)
@@ -240,6 +225,10 @@ tap-ratio default and nothing else, so `VM_PRESENT`/`RM_PRESENT` decide what may
 `controlled_voltage_limits` and `tap_ratio_limits` take the default when the file omitted
 them, while an omitted power band or angle band stays absent rather than carrying a
 fabricated value. `record` names the site in the inverted-limits warnings.
+
+Enabled voltage control (`COD = 1`) with `CONT = 0` names no controlled bus. The winding is
+read as disabled voltage control (`COD = -1`) and recorded for
+[`_warn_windings_without_controlled_bus`](@ref).
 """
 function _set_transformer_control_fields!(
     circuit,
@@ -250,12 +239,17 @@ function _set_transformer_control_fields!(
     from_id::Int,
     to_id::Int,
 )
-    objective = _transformer_control_objective(get(d, "COD$suffix", -99))
+    cod = Int(get(d, "COD$suffix", -99))
+    cont = Int(get(d, "CONT$suffix", 0))
+    if cod == 1 && iszero(cont)
+        # Solved industrial cases support the reading of disabled regulation when nonzero
+        # CONT is not provided.
+        cod = -1
+        record_winding_without_controlled_bus!(reg, record, suffix)
+    end
+    objective = _transformer_control_objective(cod)
     set_value!(circuit, :control_objective, objective)
-    _set_transformer_regulated_bus!(
-        circuit, reg, Int(get(d, "CONT$suffix", 0)), objective, from_id, to_id, record,
-        suffix,
-    )
+    _set_transformer_regulated_bus!(circuit, reg, cont, objective, from_id, to_id)
     set_value!(circuit, :number_of_tap_positions, Int(get(d, "NTP$suffix", 33)))
     bands = _CONTROL_BAND_FIELDS[objective]
     isnothing(bands) && return
@@ -867,5 +861,34 @@ function read_3w_transformers!(sys::OpenAPISystem, data::Dict; kwargs...)
         )
         record_source!(reg, "3w_transformer", d_key)
     end
+    return
+end
+
+const _MAX_LISTED_WINDINGS = 5
+
+"""
+Warn once, after every transformer is read, about the windings read as disabled voltage
+control because they name no controlled bus: the warning gives their count and names the
+first `_MAX_LISTED_WINDINGS`.
+"""
+function _warn_windings_without_controlled_bus(sys::OpenAPISystem)
+    windings = get_windings_without_controlled_bus(get_registry(sys))
+    if isempty(windings)
+        return
+    end
+    listed = join(
+        (
+            "$record winding $suffix" for
+            (record, suffix) in first(windings, _MAX_LISTED_WINDINGS)
+        ),
+        ", ",
+    )
+    unlisted = length(windings) - _MAX_LISTED_WINDINGS
+    if unlisted > 0
+        listed *= ", and $unlisted more"
+    end
+    @warn "Voltage control is treated as disabled (COD = -1) on $(length(windings)) " *
+          "transformer winding(s) with COD = 1 and CONT = 0, because the controlled bus " *
+          "is not given: $listed"
     return
 end
