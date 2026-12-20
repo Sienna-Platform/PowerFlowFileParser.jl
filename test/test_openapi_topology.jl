@@ -421,6 +421,11 @@ function _fourteen_bus_machine(pm, bus::Int, id::String)
     )
 end
 
+"""`build_openapi_system(pm)`, after checking that `message` is its only warning."""
+function _build_with_only_warning(pm, message::String)
+    return @test_logs (:warn, message) min_level = Logging.Warn PFP.build_openapi_system(pm)
+end
+
 """What `build_openapi_system(pm)` throws, or `nothing` when it builds."""
 function _build_error(pm)
     return try
@@ -456,15 +461,14 @@ const VSC_FROM_CONVERTER = "     1, 1, 1, 150.000,1.00000,1000.0000,1.5000,  0.0
     pm = fourteen_bus_pm_data()
     _fourteen_bus_machine(pm, 101, "1")["vg"] = 1.02
     _fourteen_bus_machine(pm, 101, "2")["vg"] = 1.03
-    err = _build_error(pm)
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "Bus 101 is regulated to two different voltages: " *
-            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.02 pu, " *
-            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu",
-        ),
+    sys = _build_with_only_warning(
+        pm,
+        "Bus 101 is regulated to two different voltages: " *
+        "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.02 pu, " *
+        "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu; " *
+        "keeping 1.02 pu",
     )
+    @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.02
 end
 
 @testset "two remote machines on one bus with different VS" begin
@@ -474,15 +478,14 @@ end
         machine["regulated_bus_number"] = 104
         machine["vg"] = vs
     end
-    err = _build_error(pm)
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "Bus 104 is regulated to two different voltages: " *
-            "generator 'generator-108-1' at bus 108 (regulated bus 104) asks for 1.03 pu, " *
-            "generator 'generator-110-1' at bus 110 (regulated bus 104) asks for 1.02 pu",
-        ),
+    sys = _build_with_only_warning(
+        pm,
+        "Bus 104 is regulated to two different voltages: " *
+        "generator 'generator-108-1' at bus 108 (regulated bus 104) asks for 1.03 pu, " *
+        "generator 'generator-110-1' at bus 110 (regulated bus 104) asks for 1.02 pu; " *
+        "keeping 1.03 pu",
     )
+    @test PFP.get_value(_acbus(sys, 104), :voltage_setpoint) == 1.03
 end
 
 @testset "a local and a remote machine with different VS" begin
@@ -490,81 +493,63 @@ end
     machine = _fourteen_bus_machine(pm, 110, "1")
     machine["regulated_bus_number"] = 101
     machine["vg"] = 1.02
-    err = _build_error(pm)
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "Bus 101 is regulated to two different voltages: " *
-            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.0 pu, " *
-            "generator 'generator-110-1' at bus 110 (regulated bus 101) asks for 1.02 pu",
-        ),
+    sys = _build_with_only_warning(
+        pm,
+        "Bus 101 is regulated to two different voltages: " *
+        "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.0 pu, " *
+        "generator 'generator-110-1' at bus 110 (regulated bus 101) asks for 1.02 pu; " *
+        "keeping 1.0 pu",
     )
+    @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
 end
 
-@testset "a machine and a FACTS device with different VS" begin
+@testset "a FACTS device keeps its VS against a machine without a reactive power range" begin
     pm = fourteen_bus_pm_data()
     @test only(values(pm.data["facts"]))["voltage_setpoint"] == 1.0
-    _fourteen_bus_machine(pm, 108, "1")["vg"] = 1.01
-    err = _build_error(pm)
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "Bus 108 is regulated to two different voltages: " *
-            "generator 'generator-108-1' at bus 108 (regulated bus 108) asks for 1.01 pu, " *
-            "FACTS device 'FACTS      1' at bus 108 (regulated bus 108) asks for 1.0 pu",
-        ),
+    merge!(
+        _fourteen_bus_machine(pm, 108, "1"),
+        Dict{String, Any}("qmin" => 0.5, "qmax" => 0.5, "vg" => 1.01),
     )
-end
-
-@testset "a machine and a VSC converter with different AC setpoints" begin
-    # The from converter of VSCLINE1 holds AC voltage at bus 1, where the machine's VS is
-    # 1.0.
-    from_converter = "     1, 1, 1, 150.000,1.00000,"
-    raw = read_fixture(joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line.raw"))
-    @test count(from_converter, raw) == 1
-    path = joinpath(mktempdir(), "vsc_line.raw")
-    write(path, replace(raw, from_converter => "     1, 1, 1, 150.000,1.05000,"))
-    err = _build_error(PFP.PowerModelsData(path))
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "Bus 1 is regulated to two different voltages: " *
-            "generator 'generator-1-1' at bus 1 (regulated bus 1) asks for 1.0 pu, " *
-            "from converter of VSC line 'VSCLINE1' at bus 1 (regulated bus 1) asks for 1.05 pu",
-        ),
+    sys = _build_with_only_warning(
+        pm,
+        "Bus 108 is regulated to two different voltages: " *
+        "generator 'generator-108-1' at bus 108 (regulated bus 108) asks for 1.01 pu, " *
+        "FACTS device 'FACTS      1' at bus 108 (regulated bus 108) asks for 1.0 pu; " *
+        "keeping 1.0 pu",
     )
+    @test PFP.get_value(_acbus(sys, 108), :voltage_setpoint) == 1.0
 end
 
 @testset "VS values that differ in the last bit conflict" begin
     pm = fourteen_bus_pm_data()
     _fourteen_bus_machine(pm, 101, "1")["vg"] = 1.0
     _fourteen_bus_machine(pm, 101, "2")["vg"] = nextfloat(1.0)
-    err = _build_error(pm)
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "Bus 101 is regulated to two different voltages: " *
-            "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.0 pu, " *
-            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for " *
-            "$(nextfloat(1.0)) pu",
-        ),
+    sys = _build_with_only_warning(
+        pm,
+        "Bus 101 is regulated to two different voltages: " *
+        "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.0 pu, " *
+        "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for " *
+        "$(nextfloat(1.0)) pu; keeping 1.0 pu",
     )
+    @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
 end
 
-@testset "two machines with equal reactive limits and different VS conflict" begin
+@testset "two machines with equal reactive limits and different VS keep the first" begin
     # Each edit is (bus, machine id, regulated bus, VS); every edited machine gets
     # qmin == qmax.
-    for (label, edits, message) in (
+    for (label, edits, bus, message) in (
         ("two local machines at REF bus 101",
-            ((101, "1", 0, 1.02), (101, "2", 0, 1.03)),
+            ((101, "1", 0, 1.02), (101, "2", 0, 1.03)), 101,
             "Bus 101 is regulated to two different voltages: " *
             "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.02 pu, " *
-            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu"),
+            "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu; " *
+            "keeping 1.02 pu"),
         ("a remote and a local machine on PV bus 110",
-            ((108, "1", 110, 1.03), (110, "1", 0, 1.02)),
+            ((108, "1", 110, 1.03), (110, "1", 0, 1.02)), 110,
             "Bus 110 is regulated to two different voltages: " *
             "generator 'generator-108-1' at bus 108 (regulated bus 110) asks for 1.03 pu, " *
-            "generator 'generator-110-1' at bus 110 (regulated bus 110) asks for 1.02 pu"),
+            "generator 'generator-110-1' at bus 110 (regulated bus 110) asks for 1.02 pu; " *
+            "keeping 1.03 pu"),
     )
         @testset "$label" begin
             pm = fourteen_bus_pm_data()
@@ -577,9 +562,34 @@ end
                     ),
                 )
             end
-            err = _build_error(pm)
-            @test err isa IS.DataFormatError
-            @test string(err) == string(IS.DataFormatError(message))
+            sys = _build_with_only_warning(pm, message)
+            @test PFP.get_value(_acbus(sys, bus), :voltage_setpoint) ==
+                  last(first(edits))
+        end
+    end
+end
+
+@testset "a machine with a reactive power range keeps its VS against one without" begin
+    # Machines 1 and 2 at bus 101 ask for 1.02 and 1.03 pu; only machine `ranged` keeps
+    # qmax > qmin.
+    for (ranged, kept) in (("2", 1.03), ("1", 1.02))
+        @testset "machine $ranged has the range" begin
+            pm = fourteen_bus_pm_data()
+            for (id, vs) in (("1", 1.02), ("2", 1.03))
+                machine = _fourteen_bus_machine(pm, 101, id)
+                machine["vg"] = vs
+                if id != ranged
+                    merge!(machine, Dict{String, Any}("qmin" => 0.5, "qmax" => 0.5))
+                end
+            end
+            sys = _build_with_only_warning(
+                pm,
+                "Bus 101 is regulated to two different voltages: " *
+                "generator 'generator-101-1' at bus 101 (regulated bus 101) asks for 1.02 pu, " *
+                "generator 'generator-101-2' at bus 101 (regulated bus 101) asks for 1.03 pu; " *
+                "keeping $kept pu",
+            )
+            @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == kept
         end
     end
 end
@@ -768,25 +778,24 @@ end
     @test isnothing(PFP.get_value(admittance, :remote_regulated_bus))
 end
 
-@testset "test cases with a conflict or a missing regulated bus do not build" begin
-    for (file, message) in (
-        (
-            "frankenstein_70.raw",
-            "Bus 1008 is regulated to two different voltages: " *
-            "FACTS device '2' at bus 1008 (regulated bus 1008) asks for 1.03376 pu, " *
-            "to converter of VSC line 'VSCDC Ln 1' at bus 1008 (regulated bus 1008) " *
-            "asks for 1.021 pu",
-        ),
-        (
-            "case25_v35_savnwb.raw",
+@testset "a test case with a conflict builds, one with a missing regulated bus does not" begin
+    conflict =
+        "Bus 1008 is regulated to two different voltages: " *
+        "FACTS device '2' at bus 1008 (regulated bus 1008) asks for 1.03376 pu, " *
+        "to converter of VSC line 'VSCDC Ln 1' at bus 1008 (regulated bus 1008) " *
+        "asks for 1.021 pu; keeping 1.03376 pu"
+    sys = @test_logs (:warn, conflict) match_mode = :any PFP.build_openapi_system(
+        PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "frankenstein_70.raw")),
+    )
+    @test PFP.get_value(_acbus(sys, 1008), :voltage_setpoint) == 1.03376
+    err = _build_error(PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "case25_v35_savnwb.raw")))
+    @test err isa IS.DataFormatError
+    @test string(err) == string(
+        IS.DataFormatError(
             "FACTS device 'FACTS_DVCE_1' at bus 220 regulates bus 153, " *
             "which is not a bus of the case",
         ),
     )
-        err = _build_error(PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, file)))
-        @test err isa IS.DataFormatError
-        @test string(err) == string(IS.DataFormatError(message))
-    end
 end
 
 @testset "equal VS values never conflict" begin
@@ -798,7 +807,7 @@ end
         "   110,'1 ',   300.000,  2708.623,  9999.000, -9999.000,1.00000,     0," => "   110,'1 ',   300.000,  2708.623,  9999.000, -9999.000,1.000,   101,",
     )
     @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
-    sys = PFP.build_openapi_system(pm)
+    sys = @test_logs min_level = Logging.Warn PFP.build_openapi_system(pm)
     @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
     @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
 end

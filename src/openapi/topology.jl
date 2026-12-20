@@ -194,33 +194,42 @@ function read_loadzones!(sys::OpenAPISystem, data::Dict; kwargs...)
     return
 end
 
-const _RegulatedVoltage = @NamedTuple{value::Float64, source::String}
+const _RegulatedVoltage =
+    @NamedTuple{value::Float64, source::String, has_reactive_range::Bool}
 
 """
 Record `value` as the voltage setpoint (pu on the bus base) of bus `number`, for the device
-`source`. A device that asks a bus for a value different from the one it holds throws an
-`IS.DataFormatError` naming both devices; values are compared as parsed, with no tolerance.
+`source`, which has a reactive power range when `has_reactive_range`. When the bus already
+holds a different value, compared as parsed with no tolerance, it keeps the held one unless
+the held device has no reactive power range and `source` has one. Each such disagreement logs
+a warning that names both devices, both values and the value kept.
 """
 function _add_voltage_setpoint!(
     setpoints::Dict{Int, _RegulatedVoltage},
     number::Int,
     value::Real,
     source::String,
+    has_reactive_range::Bool,
 )
-    requested = Float64(value)
+    requested = (
+        value = Float64(value), source = source, has_reactive_range = has_reactive_range,
+    )
     if !haskey(setpoints, number)
-        setpoints[number] = (value = requested, source = source)
+        setpoints[number] = requested
         return
     end
     held = setpoints[number]
-    if held.value != requested
-        throw(
-            IS.DataFormatError(
-                "Bus $number is regulated to two different voltages: " *
-                "$(held.source) asks for $(held.value) pu, $source asks for $requested pu",
-            ),
-        )
+    if held.value == requested.value
+        return
     end
+    kept = held
+    if !held.has_reactive_range && has_reactive_range
+        kept = requested
+    end
+    @warn "Bus $number is regulated to two different voltages: " *
+          "$(held.source) asks for $(held.value) pu, " *
+          "$source asks for $(requested.value) pu; keeping $(kept.value) pu"
+    setpoints[number] = kept
     return
 end
 
@@ -267,10 +276,13 @@ function _add_device_voltage_setpoint!(
     bus::Int,
     regulated_bus::Int,
     value::Real,
+    has_reactive_range::Bool,
 )
     device = _regulating_device_label(kind, d, bus)
     target = _setpoint_bus(bus_types, regulated_bus, bus, device)
-    _add_voltage_setpoint!(setpoints, target, value, "$device (regulated bus $target)")
+    _add_voltage_setpoint!(
+        setpoints, target, value, "$device (regulated bus $target)", has_reactive_range,
+    )
     return
 end
 
@@ -295,6 +307,10 @@ end
 
 function _gen_at_swing_bus(bus_types::Dict{Int, Int}, gen::Dict)
     return Bool(gen["gen_status"]) && get(bus_types, Int(gen["gen_bus"]), 1) == 3
+end
+
+function _gen_has_reactive_range(gen::Dict)
+    return gen["qmax"] > gen["qmin"]
 end
 
 """
@@ -338,8 +354,8 @@ at the bus or from a remote terminal. The schema removed the device-level setpoi
 
 - A generator regulates when it is in service, its own bus is PV or slack, and its machine
   control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3. Its reactive power limits play
-  no part: whether they are enforced is the power flow's choice. It regulates
-  `regulated_bus_number`, or its own bus for `0`, to `vg`.
+  no part in whether it regulates: whether they are enforced is the power flow's choice. It
+  regulates `regulated_bus_number`, or its own bus for `0`, to `vg`.
 - A FACTS device in normal mode regulates `regulated_bus_number`, or its sending end bus, to
   `voltage_setpoint`.
 - A VSC converter under AC voltage control regulates `regulated_bus_number_from`/`_to`, or
@@ -355,8 +371,11 @@ An in-service device that writes a setpoint and names a regulated bus that is no
 case throws an `IS.DataFormatError` (see `_setpoint_bus`). Every other device keeps the warning
 and the own bus of `_remote_regulated_bus` when it is built.
 A remote target takes the setpoint whatever its type and whatever its own machines regulate.
-Two devices that ask one bus for different values throw an `IS.DataFormatError` (see
-`_add_voltage_setpoint!`).
+When devices ask one bus for different values, the bus keeps the value of the first device
+with a reactive power range, or of the first device when none has one, and each disagreement
+logs a warning (see `_add_voltage_setpoint!`). Devices come in the order generators, FACTS
+devices, VSC converters, each by index. A generator has a reactive power range when `qmax`
+exceeds `qmin`; FACTS devices and VSC converters always have one.
 """
 function _bus_voltage_setpoints(data::Dict)
     setpoints = Dict{Int, _RegulatedVoltage}()
@@ -367,7 +386,7 @@ function _bus_voltage_setpoints(data::Dict)
         end
         _add_device_voltage_setpoint!(
             setpoints, bus_types, "generator", d, Int(d["gen_bus"]),
-            Int(get(d, "regulated_bus_number", 0)), d["vg"],
+            Int(get(d, "regulated_bus_number", 0)), d["vg"], _gen_has_reactive_range(d),
         )
     end
     for (_, d) in _sorted_pm_entries(get(data, "facts", Dict{String, Any}()))
@@ -376,7 +395,7 @@ function _bus_voltage_setpoints(data::Dict)
         end
         _add_device_voltage_setpoint!(
             setpoints, bus_types, "FACTS device", d, Int(d["bus"]),
-            Int(get(d, "regulated_bus_number", 0)), d["voltage_setpoint"],
+            Int(get(d, "regulated_bus_number", 0)), d["voltage_setpoint"], true,
         )
     end
     vsc_lines = _sorted_pm_entries(get(data, "vscline", Dict{String, Any}()))
@@ -390,7 +409,7 @@ function _bus_voltage_setpoints(data::Dict)
             end
             _add_device_voltage_setpoint!(
                 setpoints, bus_types, "$side converter of VSC line", d, Int(d[terminal]),
-                Int(get(d, "regulated_bus_number_$side", 0)), d["ac_setpoint_$side"],
+                Int(get(d, "regulated_bus_number_$side", 0)), d["ac_setpoint_$side"], true,
             )
         end
     end
