@@ -112,7 +112,13 @@ _read(reader, entry, type) =
     IS.read_dataset(Float64, reader, "model", PFP._dataset_name(entry, type))[1]
 _axis(reader, type) = IS.read_axis_data(reader, "model", type)
 
-_axis_suffix(entry) = isempty(PFP._axis_subset(entry)) ? "" : "__" * PFP._axis_subset(entry)
+function _axis_suffix(entry)
+    subset = PFP._axis_subset(entry)
+    if isempty(subset)
+        return ""
+    end
+    return "__" * subset
+end
 
 # The fixture has three buses, two Lines (1-2 and 2-1) and two TwoWindingTransformers
 # (2-3 and 1-3, joining buses of different voltage).

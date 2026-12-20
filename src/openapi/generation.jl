@@ -189,13 +189,32 @@ Active power setpoint of a generator, in natural MW. The swing machine's `PG` is
 power the swing bus balances, a solved value rather than an input, so an in-service machine at
 a bus of type 3 gets `nothing`. An out-of-service machine keeps `PG`, which is an input for it.
 An area-slack bus keeps bus type 2, so its machines keep `PG`.
-`read_generation!` marks the in-service machines at a type-3 bus with `"swing_bus"`.
+`read_generation!` marks those machines with `"swing_bus"` (see `_gen_at_swing_bus`).
 """
 function _active_power_setpoint(pm_gen::Dict, active_power::Real)
     if get(pm_gen, "swing_bus", false)
         return nothing
     end
     return active_power
+end
+
+"""
+Set the active and reactive power setpoints of `component` from the `pg` and `qg` of `pm_gen`,
+scaled by `base_conversion` to the device base `mbase`.
+"""
+function _set_power_setpoints!(
+    component,
+    pm_gen::Dict,
+    base_conversion::Real,
+    mbase::Real,
+)
+    set_value!(component, :active_power_setpoint,
+        _active_power_setpoint(pm_gen,
+            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    return
 end
 
 """Copy a generator's PSS/E `ext` blob, folding in the source-impedance fields PSCB
@@ -274,12 +293,7 @@ function make_thermal_generator!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     _set_dynamic_injector!(component, reg, gen_name)
     set_value!(component, :operation_cost, make_thermal_cost(gen_name, pm_gen, sys_mbase))
-    set_value!(component, :active_power_setpoint,
-        _active_power_setpoint(pm_gen,
-            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
         "MW")
@@ -318,12 +332,7 @@ function _make_hydro_dispatch_body!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_hydro_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power_setpoint,
-        _active_power_setpoint(pm_gen,
-            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
         "MW")
@@ -373,12 +382,7 @@ function make_renewable_dispatch!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_renewable_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power_setpoint,
-        _active_power_setpoint(pm_gen,
-            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :reactive_power_limits,
         _natural_value(reactive_power_limits, mbase), "MVAr")
@@ -408,12 +412,7 @@ function make_renewable_nondispatch!(
     set_value!(component, :available, Bool(pm_gen["gen_status"]))
     set_value!(component, :bus, bus_id)
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power_setpoint,
-        _active_power_setpoint(pm_gen,
-            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating,
         _natural_value(Float64(pm_gen["pmax"]) * base_conversion, mbase), "MVA")
     set_value!(component, :power_factor_setpoint, nothing, "1")
@@ -729,29 +728,25 @@ function read_generation!(
         pm_gen = merge(gen_entry,
             Dict(
                 "voltage_regulating" => _gen_regulates_voltage(bus_types, gen_entry),
-                "swing_bus" =>
-                    Bool(gen_entry["gen_status"]) &&
-                    get(bus_types, Int(gen_entry["gen_bus"]), 1) == 3,
+                "swing_bus" => _gen_at_swing_bus(bus_types, gen_entry),
             ))
         gen_name = String(_get_name(pm_gen))
         bus_id = get_bus_id(reg, Int(pm_gen["gen_bus"]))
         fuel = get(pm_gen, "fuel", "OTHER")
         unit_type = get(pm_gen, "type", "OT")
         type_name = get_generator_type(fuel, unit_type, GENERATOR_MAPPING_PM)
+        built_as = type_name
         if !isempty(records) &&
            _apply_generator_dynamics!(
             sys, reg, records, used, type_name, bus_id, pm_gen, gen_name, sys_mbase,
             frequency,
         )
-            _record_generator_outputs!(rec, reg, "Source", gen_entry, gen_name)
-            record_source!(reg, "gen", gen_key)
-            continue
+            built_as = "Source"
+        else
+            _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
+                sys_mbase)
         end
-        _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
-            sys_mbase)
-        _record_generator_outputs!(
-            rec, reg, type_name, gen_entry, gen_name,
-        )
+        _record_generator_outputs!(rec, reg, built_as, gen_entry, gen_name)
         record_source!(reg, "gen", gen_key)
     end
     _report_unused_dynamics(records, used)

@@ -442,7 +442,11 @@ end
     for (swing_bus, expected_null) in ((102, true), (101, false))
         pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
         for (number, bus) in pm.data["bus"]
-            bus["bus_type"] = number == swing_bus ? 3 : 2
+            if number == swing_bus
+                bus["bus_type"] = 3
+            else
+                bus["bus_type"] = 2
+            end
         end
         dyr = PFP.parse_dyr(joinpath(DYNAMICS_DYR_DIR, "TestGENCLS.dyr"))
         sys = PFP.build_openapi_system(pm, dyr)

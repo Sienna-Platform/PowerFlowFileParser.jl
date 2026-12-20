@@ -301,6 +301,10 @@ function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
            _regulates_voltage(gen)
 end
 
+function _gen_at_swing_bus(bus_types::Dict{Int, Int}, gen::Dict)
+    return Bool(gen["gen_status"]) && get(bus_types, Int(gen["gen_bus"]), 1) == 3
+end
+
 """
 Record the AC voltage setpoint of each converter of the out-of-service `vscline` that is under
 AC voltage control, on `regulated_bus_number_from`/`_to` or else on the converter's terminal
