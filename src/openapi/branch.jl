@@ -186,10 +186,6 @@ Assign `regulated_bus` and `regulated_bus_orientation` from PSS/E `CONT`. Only t
 objectives regulate a bus. `|CONT|` is the bus number. The sign of `CONT` states the
 direction, and the schema keeps it only for a bus that is not an end of the arc: negative is
 `FROM`, positive is `TO`. A bus that is an end of the arc, or no `CONT`, is `UNDEFINED`.
-
-An enabled voltage objective (`COD = 1`) with `CONT = 0` names no bus to regulate, and PSS/E
-defines no default for it, so it is an error. A disabled one (`COD = -1`) regulates nothing
-now and may leave `CONT` blank.
 """
 function _set_transformer_regulated_bus!(
     circuit,
@@ -198,18 +194,7 @@ function _set_transformer_regulated_bus!(
     objective::AbstractString,
     from_id::Int,
     to_id::Int,
-    record::AbstractString,
-    suffix::Int,
 )
-    if objective == "VOLTAGE" && iszero(cont)
-        throw(
-            IS.DataFormatError(
-                "Transformer $record winding $suffix has voltage control enabled " *
-                "(COD$suffix = 1) but CONT$suffix = 0 names no bus to regulate; set " *
-                "CONT$suffix to the controlled bus number",
-            ),
-        )
-    end
     regulates = objective in ("VOLTAGE", "VOLTAGE_DISABLED") && !iszero(cont)
     if !regulates
         _set_nullable!(circuit, :regulated_bus, nothing)
@@ -239,7 +224,10 @@ PSS/E's `RMI`/`RMA` and `VMI`/`VMA` arrive already in the unit the objective imp
 tap-ratio default and nothing else, so `VM_PRESENT`/`RM_PRESENT` decide what may be written:
 `controlled_voltage_limits` and `tap_ratio_limits` take the default when the file omitted
 them, while an omitted power band or angle band stays absent rather than carrying a
-fabricated value. `record` names the site in the inverted-limits warnings.
+fabricated value. `record` names the site in the warnings.
+
+Enabled voltage control (`COD = 1`) with `CONT = 0` names no controlled bus. The winding is
+read as disabled voltage control (`COD = -1`), with a warning.
 """
 function _set_transformer_control_fields!(
     circuit,
@@ -250,12 +238,17 @@ function _set_transformer_control_fields!(
     from_id::Int,
     to_id::Int,
 )
-    objective = _transformer_control_objective(get(d, "COD$suffix", -99))
+    cod = Int(get(d, "COD$suffix", -99))
+    cont = Int(get(d, "CONT$suffix", 0))
+    if cod == 1 && iszero(cont)
+        # Solved industrial cases support the reading of disabled regulation when nonzero
+        # CONT is not provided.
+        @warn "Transformer $record winding $suffix has voltage control enabled (COD$suffix = 1) but CONT$suffix = 0 names no controlled bus; reading it as disabled (COD$suffix = -1)"
+        cod = -1
+    end
+    objective = _transformer_control_objective(cod)
     set_value!(circuit, :control_objective, objective)
-    _set_transformer_regulated_bus!(
-        circuit, reg, Int(get(d, "CONT$suffix", 0)), objective, from_id, to_id, record,
-        suffix,
-    )
+    _set_transformer_regulated_bus!(circuit, reg, cont, objective, from_id, to_id)
     set_value!(circuit, :number_of_tap_positions, Int(get(d, "NTP$suffix", 33)))
     bands = _CONTROL_BAND_FIELDS[objective]
     isnothing(bands) && return
