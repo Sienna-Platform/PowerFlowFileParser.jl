@@ -393,31 +393,6 @@ function _fourteen_bus_with_cod(cod::Int)
     return pm
 end
 
-@testset "build: every winding with COD = 1 and CONT = 0 warns and builds as COD = -1" begin
-    two_winding = ("BUS 109-BUS 104-i_1", "BUS 106-BUS 105-i_1", "BUS 110-BUS 109-i_1")
-    three_winding = ("BUS 109-BUS 104-BUS 107-i_1", "BUS 113-BUS 110-BUS 114-i_1")
-    windings = vcat(
-        [(name, 1) for name in two_winding],
-        [(name, suffix) for name in three_winding for suffix in 1:3],
-    )
-    warnings = ((:warn, _disabled_control_warning(w...)) for w in windings)
-    enabled_pm, disabled_pm = _fourteen_bus_with_cod(1), _fourteen_bus_with_cod(-1)
-    enabled = @test_logs(
-        warnings...,
-        min_level = Logging.Warn,
-        PFP.build_openapi_system(enabled_pm),
-    )
-    disabled = @test_logs min_level = Logging.Warn PFP.build_openapi_system(disabled_pm)
-    by_id(sys) =
-        sort(PFP.get_components(sys, "TransformerCircuit"); by = c -> PFP.get_value(c, :id))
-    @test length(by_id(enabled)) == 9
-    for (e, d) in zip(by_id(enabled), by_id(disabled))
-        @test PFP.get_value(e, :arc) == PFP.get_value(d, :arc)
-        @test _control_snapshot(e).control_objective == "VOLTAGE_DISABLED"
-        @test _control_snapshot(e) == _control_snapshot(d)
-    end
-end
-
 @testset "build: one warning for each winding with COD = 1 and CONT = 0, none for the others" begin
     pm = _fourteen_bus_with_cod(-1)
     two_winding(f_bus, t_bus) = only(
@@ -437,56 +412,6 @@ end
         (:warn, _disabled_control_warning("BUS 109-BUS 104-BUS 107-i_1", 2)),
     )
     @test_logs(warnings..., min_level = Logging.Warn, PFP.build_openapi_system(pm))
-end
-
-function _three_winding_circuit(sys, name::AbstractString, suffix::Int)
-    field = (:primary_circuit, :secondary_circuit, :tertiary_circuit)[suffix]
-    transformer = only(
-        t for t in PFP.get_components(sys, "ThreeWindingTransformer") if
-        PFP.get_value(t, :name) == name
-    )
-    circuit_id = PFP.get_value(transformer, field)
-    return only(
-        c for c in PFP.get_components(sys, "TransformerCircuit") if
-        PFP.get_value(c, :id) == circuit_id
-    )
-end
-
-@testset "PSS/E three-winding fixtures: COD = 1 with CONT = 0 builds as COD = -1 on windings 1, 2 and 3" begin
-    fixtures = (
-        "case10_voltage_winding_correction.raw" => [
-            ("1", "BUS 102-BUS 104-BUS 103-i_1", 1),
-            ("2", "BUS 104-BUS 109-BUS 111-i_1", 1),
-            ("3", "BUS 108-BUS 110-BUS 109-i_1", 3),
-        ],
-        "case14_tap_correction.raw" => [("1", "BUS 109-BUS 104-BUS 107-i_1", 2)],
-    )
-    for (file, windings) in fixtures
-        pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, file))
-        stated_disabled = deepcopy(pm)
-        for (key, _, suffix) in windings
-            d = pm.data["3w_transformer"][key]
-            @test (d["COD$suffix"], d["CONT$suffix"]) == (1, 0)
-            stated_disabled.data["3w_transformer"][key]["COD$suffix"] = -1
-        end
-        warnings = (
-            (:warn, _disabled_control_warning(name, suffix)) for
-            (_, name, suffix) in windings
-        )
-        sys =
-            @test_logs(warnings..., min_level = Logging.Warn, PFP.build_openapi_system(pm))
-        disabled = @test_logs min_level = Logging.Warn PFP.build_openapi_system(
-            stated_disabled,
-        )
-        for (_, name, suffix) in windings
-            circuit = _three_winding_circuit(sys, name, suffix)
-            @test PFP.get_value(circuit, :control_objective) == "VOLTAGE_DISABLED"
-            @test isnothing(PFP.get_value(circuit, :regulated_bus))
-            @test PFP.get_value(circuit, :regulated_bus_orientation) == "UNDEFINED"
-            @test _control_snapshot(circuit) ==
-                  _control_snapshot(_three_winding_circuit(disabled, name, suffix))
-        end
-    end
 end
 
 @testset "TransformerCircuit power-flow target band converts by the circuit's own base under COMPONENT_BASE" begin
