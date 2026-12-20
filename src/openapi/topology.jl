@@ -194,37 +194,88 @@ function read_loadzones!(sys::OpenAPISystem, data::Dict; kwargs...)
     return
 end
 
+const _RegulatedVoltage = @NamedTuple{value::Float64, source::String}
+
 """
 Record `value` as the voltage setpoint (pu on the bus base) of bus `number`, for the device
-`source`. A second device that asks for a different value keeps the first and warns.
+`source`. A device that asks a bus for a value different from the one it holds throws an
+`IS.DataFormatError` naming both devices; values are compared as parsed, with no tolerance.
 """
 function _add_voltage_setpoint!(
-    setpoints::Dict{Int, Float64},
+    setpoints::Dict{Int, _RegulatedVoltage},
     number::Int,
     value::Real,
-    source::AbstractString,
+    source::String,
 )
+    requested = Float64(value)
     if !haskey(setpoints, number)
-        setpoints[number] = Float64(value)
-    elseif !isapprox(setpoints[number], value; atol = 1e-6)
-        @warn "$source regulates bus $number to $value pu, but the setpoint is already $(setpoints[number]) pu; keeping $(setpoints[number])"
+        setpoints[number] = (value = requested, source = source)
+        return
+    end
+    held = setpoints[number]
+    if held.value != requested
+        throw(
+            IS.DataFormatError(
+                "Bus $number is regulated to two different voltages: " *
+                "$(held.source) asks for $(held.value) pu, $source asks for $requested pu",
+            ),
+        )
     end
     return
 end
 
 """
-Bus number that receives a device's voltage setpoint: `remote` when it is a bus of the case,
-else `own`. Mirrors `_remote_regulated_bus`, which already warns once per device.
+How an error names a device that can regulate a bus voltage: its kind, name and bus.
 """
-function _setpoint_bus(bus_types::Dict{Int, Int}, remote::Int, own::Int)
-    if iszero(remote) || !haskey(bus_types, remote)
+function _regulating_device_label(kind::String, d::Dict, bus::Int)
+    return "$kind '$(strip(_get_pm_dict_name(d)))' at bus $bus"
+end
+
+"""
+Bus number that receives the voltage setpoint of `device`, at bus `own`: `regulated_bus`, or
+`own` when it is `0`. A nonzero `regulated_bus` that is not a bus of the case throws an
+`IS.DataFormatError` naming the device.
+"""
+function _setpoint_bus(
+    bus_types::Dict{Int, Int},
+    regulated_bus::Int,
+    own::Int,
+    device::String,
+)
+    if iszero(regulated_bus)
         return own
     end
-    return remote
+    if !haskey(bus_types, regulated_bus)
+        throw(
+            IS.DataFormatError(
+                "$device regulates bus $regulated_bus, which is not a bus of the case",
+            ),
+        )
+    end
+    return regulated_bus
+end
+
+"""
+Record the voltage setpoint `value` of a device of `kind` at `bus` on the bus it regulates.
+A voltage conflict names the device by its `_regulating_device_label` and that bus.
+"""
+function _add_device_voltage_setpoint!(
+    setpoints::Dict{Int, _RegulatedVoltage},
+    bus_types::Dict{Int, Int},
+    kind::String,
+    d::Dict,
+    bus::Int,
+    regulated_bus::Int,
+    value::Real,
+)
+    device = _regulating_device_label(kind, d, bus)
+    target = _setpoint_bus(bus_types, regulated_bus, bus, device)
+    _add_voltage_setpoint!(setpoints, target, value, "$device (regulated bus $target)")
+    return
 end
 
 # PSS/E WMOD 2 (fixed Q from WPF) and 3 (fixed power factor) renewables leave the bus voltage
-# floating. MATPOWER generators carry no `m_control_mode` and regulate.
+# floating. MATPOWER generators carry no `m_control_mode`.
 const _NON_REGULATING_MACHINE_MODES = (2, 3)
 
 function _regulates_voltage(gen::Dict)
@@ -242,29 +293,39 @@ function _gen_regulates_voltage(bus_types::Dict{Int, Int}, gen::Dict)
            _regulates_voltage(gen)
 end
 
+function _gen_at_swing_bus(bus_types::Dict{Int, Int}, gen::Dict)
+    return Bool(gen["gen_status"]) && get(bus_types, Int(gen["gen_bus"]), 1) == 3
+end
+
 """
-Record the AC voltage setpoint of each converter of `vscline` that is under AC voltage
-control, on `regulated_bus_number_from`/`_to` or else on the converter's terminal bus. A bus
-that `decided` already holds is left alone and raises no warning.
+Record the AC voltage setpoint of each converter of the out-of-service `vscline` that is under
+AC voltage control, on `regulated_bus_number_from`/`_to` or else on the converter's terminal
+bus, unless `in_service` already holds that bus. A regulated bus that is not a bus of the case
+gives the terminal bus. A second line that asks `fallback` for a
+different value keeps the first and warns.
 """
-function _add_vsc_voltage_setpoints!(
-    setpoints::Dict{Int, Float64},
+function _add_out_of_service_vsc_setpoints!(
+    fallback::Dict{Int, Float64},
+    in_service::Dict{Int, _RegulatedVoltage},
     bus_types::Dict{Int, Int},
-    vscline::Dict,
-    decided::Dict{Int, Float64},
+    d::Dict,
 )
     for (side, terminal) in (("from", "f_bus"), ("to", "t_bus"))
-        if vscline["ac_voltage_control_$side"]
-            target = _setpoint_bus(
-                bus_types, Int(get(vscline, "regulated_bus_number_$side", 0)),
-                Int(vscline[terminal]),
-            )
-            if !haskey(decided, target)
-                _add_voltage_setpoint!(
-                    setpoints, target, vscline["ac_setpoint_$side"],
-                    "VSC converter ($side) of VSC line $(vscline["index"])",
-                )
-            end
+        if !d["ac_voltage_control_$side"]
+            continue
+        end
+        regulated = Int(get(d, "regulated_bus_number_$side", 0))
+        target = Int(d[terminal])
+        if haskey(bus_types, regulated)
+            target = regulated
+        end
+        value = Float64(d["ac_setpoint_$side"])
+        if haskey(in_service, target)
+            continue
+        elseif !haskey(fallback, target)
+            fallback[target] = value
+        elseif !isapprox(fallback[target], value; atol = 1e-6)
+            @warn "VSC converter ($side) of VSC line $(d["index"]) regulates bus $target to $value pu, but the setpoint is already $(fallback[target]) pu; keeping $(fallback[target])"
         end
     end
     return
@@ -276,7 +337,8 @@ at the bus or from a remote terminal. The schema removed the device-level setpoi
 (generator `VS`, FACTS `VSET`, VSC AC voltage setpoint), so each lands here.
 
 - A generator regulates when it is in service, its own bus is PV or slack, and its machine
-  control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3. It regulates
+  control mode (`m_control_mode`, PSS/E WMOD) is not 2 or 3. Its reactive power limits play
+  no part: whether they are enforced is the power flow's choice. It regulates
   `regulated_bus_number`, or its own bus for `0`, to `vg`.
 - A FACTS device in normal mode regulates `regulated_bus_number`, or its sending end bus, to
   `voltage_setpoint`.
@@ -289,52 +351,59 @@ at the bus or from a remote terminal. The schema removed the device-level setpoi
 The parser resolves each regulated bus number, PSS/E `NREG` included, to the node-bus the
 device regulates (see `_nb_regulated_bus`).
 
-A regulated bus number that is not a bus of the case falls back to the device's own bus, as
-the component builders do.
+An in-service device that writes a setpoint and names a regulated bus that is not a bus of the
+case throws an `IS.DataFormatError` (see `_setpoint_bus`). Every other device keeps the warning
+and the own bus of `_remote_regulated_bus` when it is built.
+A remote target takes the setpoint whatever its type and whatever its own machines regulate.
+Two devices that ask one bus for different values throw an `IS.DataFormatError` (see
+`_add_voltage_setpoint!`).
 """
 function _bus_voltage_setpoints(data::Dict)
-    setpoints = Dict{Int, Float64}()
+    setpoints = Dict{Int, _RegulatedVoltage}()
     bus_types = _bus_types(data)
     for (_, d) in _sorted_pm_entries(get(data, "gen", Dict{String, Any}()))
-        gen_bus = Int(d["gen_bus"])
         if !_gen_regulates_voltage(bus_types, d)
             continue
         end
-        target = _setpoint_bus(
-            bus_types, Int(get(d, "regulated_bus_number", 0)), gen_bus,
+        _add_device_voltage_setpoint!(
+            setpoints, bus_types, "generator", d, Int(d["gen_bus"]),
+            Int(get(d, "regulated_bus_number", 0)), d["vg"],
         )
-        _add_voltage_setpoint!(setpoints, target, d["vg"], "generator at bus $gen_bus")
     end
     for (_, d) in _sorted_pm_entries(get(data, "facts", Dict{String, Any}()))
         if !Bool(d["available"]) || _facts_control_mode(Int(d["control_mode"])) != "NML"
             continue
         end
-        target = _setpoint_bus(
-            bus_types, Int(get(d, "regulated_bus_number", 0)), Int(d["bus"]),
-        )
-        _add_voltage_setpoint!(
-            setpoints,
-            target,
-            d["voltage_setpoint"],
-            "FACTS device at bus $(d["bus"])",
+        _add_device_voltage_setpoint!(
+            setpoints, bus_types, "FACTS device", d, Int(d["bus"]),
+            Int(get(d, "regulated_bus_number", 0)), d["voltage_setpoint"],
         )
     end
     vsc_lines = _sorted_pm_entries(get(data, "vscline", Dict{String, Any}()))
-    none_decided = Dict{Int, Float64}()
     for (_, d) in vsc_lines
-        if Bool(d["available"])
-            _add_vsc_voltage_setpoints!(setpoints, bus_types, d, none_decided)
+        if !Bool(d["available"])
+            continue
+        end
+        for (side, terminal) in (("from", "f_bus"), ("to", "t_bus"))
+            if !d["ac_voltage_control_$side"]
+                continue
+            end
+            _add_device_voltage_setpoint!(
+                setpoints, bus_types, "$side converter of VSC line", d, Int(d[terminal]),
+                Int(get(d, "regulated_bus_number_$side", 0)), d["ac_setpoint_$side"],
+            )
         end
     end
     # An out-of-service VSC line is still written with AC_VOLTAGE control, and PowerSystems
     # requires its regulated bus to carry the target.
-    out_of_service_setpoints = Dict{Int, Float64}()
+    out_of_service = Dict{Int, Float64}()
     for (_, d) in vsc_lines
         if !Bool(d["available"])
-            _add_vsc_voltage_setpoints!(out_of_service_setpoints, bus_types, d, setpoints)
+            _add_out_of_service_vsc_setpoints!(out_of_service, setpoints, bus_types, d)
         end
     end
-    return merge!(setpoints, out_of_service_setpoints)
+    result = Dict{Int, Float64}(number => held.value for (number, held) in setpoints)
+    return merge!(result, out_of_service)
 end
 
 """

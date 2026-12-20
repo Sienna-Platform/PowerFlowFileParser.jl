@@ -81,6 +81,29 @@ component's own device base (or the system base, for the few types with none of 
 the document PowerSystems' `ComponentBaseUnit` importer expects. Keyword arguments — the
 `*_name_formatter`s the PSS/E metadata reimport path needs — are threaded through to every
 reader unconsumed.
+
+The document holds the inputs of the case.
+A machine regulates a bus voltage when it is in service, sits at a bus of type 2 or 3, and has
+a machine control mode (`WMOD`) other than 2 or 3.
+It then writes no reactive power setpoint.
+Its voltage setpoint lands on the bus it regulates.
+Its reactive power limits are recorded as written and play no part in this rule; the power
+flow decides whether to enforce them.
+A PV or REF bus can end with no `voltage_setpoint` when no device regulates it, for example
+when its machines are out of service, have `WMOD` 2 or 3, or regulate another bus.
+An in-service machine at a bus of type 3 has no active power setpoint.
+A machine at an area-slack bus and the renewables made from `DGEN` load records keep theirs.
+Bus types are the file's codes, except that an area-slack bus is typed SLACK.
+Node-breaker files carry the type on the node bus.
+
+Two regulating devices (machines, FACTS devices in normal mode and VSC converters under AC
+voltage control) that ask one bus for different voltages throw an `IS.DataFormatError`, with
+no tolerance:
+`Bus 7 is regulated to two different voltages: <device> asks for 1.02 pu, <device> asks for
+1.03 pu`.
+A regulating device whose regulated bus is not a bus of the case throws an
+`IS.DataFormatError`:
+`<device> regulates bus 99, which is not a bus of the case`.
 """
 function build_openapi_system(
     pm_data::PowerModelsData;
@@ -92,8 +115,9 @@ end
 
 """
 Build the input document of `pm_data` and, in the same pass, record the solved operating
-point the case file carries: every bus voltage, and the branch flows when the file has
-them. See [`build_openapi_system`](@ref) for the keyword arguments.
+point the case file carries: every bus voltage, the active and reactive power of every
+in-service machine, and the branch flows when the file has them.
+See [`build_openapi_system`](@ref) for the keyword arguments.
 """
 function _build_power_flow_case(
     pm_data::PowerModelsData;
@@ -110,7 +134,7 @@ function _build_power_flow_case(
     read_loadzones!(sys, data; kwargs...)
     read_bus!(sys, rec, data; kwargs...)
     read_loads!(sys, data; kwargs...)
-    read_generation!(sys, data; kwargs...)
+    read_generation!(sys, rec, data; kwargs...)
     read_branches!(sys, rec, data; kwargs...)
     read_3w_transformers!(sys, data; kwargs...)
     read_switch_breaker!(sys, data; kwargs...)
@@ -176,19 +200,33 @@ Parse a case once, write the solved operating point it carries as an outputs art
 `dir`, and return the input document as an `OpenAPISystem`, as
 [`build_openapi_system`](@ref) does with the same arguments.
 
-The artifact holds one `power_flow` model with one time step: the voltage magnitude and
-angle of every bus as the file states them and, for a Matpower file whose branch rows have
-the solved columns 14–17, the active and reactive flows at both ends of each AC branch.
+The artifact holds one `power_flow` model with one time step.
+It holds the voltage magnitude and angle of every bus as the file states them.
+It holds the active and reactive power (`PG` and `QG`) of every in-service machine at a bus
+of any type.
+An out-of-service machine has no row.
+For a Matpower file whose branch rows have the solved columns 14–17, it also holds the
+active and reactive flows at both ends of each AC branch.
 Its system bundle is the returned document.
 The artifact does not change the returned system.
 
-`dir` is created when it does not exist. Each of these throws an `ArgumentError` before
-anything is written: `pm_data` that is not in per unit (parsed with
-`pm_data_corrections = false`), an artifact already in `dir`, and an entry that does not
-cover every component of its type.
+The system holds the inputs, and the rules for regulating machines, setpoints and bus types
+are those of [`build_openapi_system`](@ref).
+That function documents the two `IS.DataFormatError` cases a user can meet from the file's
+content: conflicting regulated voltages and an unresolvable regulated bus.
+
+`dir` is created when it does not exist.
+Each of these throws an `ArgumentError` before anything is written: `pm_data` that is not in
+per unit (parsed with `pm_data_corrections = false`) and an artifact already in `dir`.
+The same error follows when a recorded entry lists a component more than once, lists one
+that is not in the document, or leaves out a component of a type whose entry covers every
+component.
+The generator entries cover the in-service generators of a type, and the check that the
+active and reactive power entries list the same generators throws when they differ.
 
 PowerFlows reads the artifact into the `PowerFlowData` of a system built from the returned
-document, on the case's MVA base, with `load_outputs!(data, dir, sys; injections = false)`.
+document, on the case's MVA base, with `load_outputs!`. The artifact holds the start state
+of the solve; `load_outputs!` takes no keyword for it.
 """
 function write_power_flow_case(dir::AbstractString, pm_data::PowerModelsData; kwargs...)
     if get(pm_data.data, "per_unit", false) != true

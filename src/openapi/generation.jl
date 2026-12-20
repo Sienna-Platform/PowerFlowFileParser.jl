@@ -184,6 +184,39 @@ function _reactive_power_setpoint(pm_gen::Dict, reactive_power::Real)
     return reactive_power
 end
 
+"""
+Active power setpoint of a generator, in natural MW. The swing machine's `PG` is the active
+power the swing bus balances, a solved value rather than an input, so an in-service machine at
+a bus of type 3 gets `nothing`. An out-of-service machine keeps `PG`, which is an input for it.
+An area-slack bus keeps bus type 2, so its machines keep `PG`.
+`read_generation!` marks those machines with `"swing_bus"` (see `_gen_at_swing_bus`).
+"""
+function _active_power_setpoint(pm_gen::Dict, active_power::Real)
+    if get(pm_gen, "swing_bus", false)
+        return nothing
+    end
+    return active_power
+end
+
+"""
+Set the active and reactive power setpoints of `component` from the `pg` and `qg` of `pm_gen`,
+scaled by `base_conversion` to the device base `mbase`.
+"""
+function _set_power_setpoints!(
+    component,
+    pm_gen::Dict,
+    base_conversion::Real,
+    mbase::Real,
+)
+    set_value!(component, :active_power_setpoint,
+        _active_power_setpoint(pm_gen,
+            _natural_value(pm_gen["pg"] * base_conversion, mbase)), "MW")
+    set_value!(component, :reactive_power_setpoint,
+        _reactive_power_setpoint(pm_gen,
+            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    return
+end
+
 """Copy a generator's PSS/E `ext` blob, folding in the source-impedance fields PSCB
 stashes there under `"r"`/`"x"`/`"rt"`/`"xt"` when present. Ported from the `ext`-merging
 block shared by PSCB's `make_thermal_gen` and `make_synchronous_condenser`."""
@@ -260,12 +293,7 @@ function make_thermal_generator!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     _set_dynamic_injector!(component, reg, gen_name)
     set_value!(component, :operation_cost, make_thermal_cost(gen_name, pm_gen, sys_mbase))
-    set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
         "MW")
@@ -282,9 +310,8 @@ function make_thermal_generator!(
 end
 
 """
-Shared body of PSCB's `make_hydro_dispatch` and `make_hydro_reservoir` — both produce a
-`HydroDispatch`. PSCB's two functions are, in fact, identical (its own copy-paste, not a
-divergence this port introduces); shared here instead of duplicated.
+Body of [`make_hydro_dispatch!`](@ref). A generator carries no reservoir data in either
+source format, so every hydro generator is a `HydroDispatch`.
 """
 function _make_hydro_dispatch_body!(
     sys::OpenAPISystem,
@@ -305,12 +332,7 @@ function _make_hydro_dispatch_body!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_hydro_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :active_power_limits, _natural_value(active_power_limits, mbase),
         "MW")
@@ -324,23 +346,8 @@ function _make_hydro_dispatch_body!(
     return
 end
 
-"""Hydro generator without a reservoir (`fuel: HYDRO, type: ROR`). Ported from PSCB's
-`make_hydro_dispatch`."""
+"""Hydro generator (`fuel: HYDRO`), built as a `HydroDispatch`."""
 make_hydro_dispatch!(sys::OpenAPISystem, reg::IdRegistry, bus_id::Int, pm_gen::Dict,
-    gen_name::AbstractString, sys_mbase::Float64) =
-    _make_hydro_dispatch_body!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
-
-"""
-Hydro generator with a reservoir (`fuel: HYDRO, type: HYDRO`/`type: null`), mapped to the
-`HydroTurbine` generator class by `generator_mapping_pm.yaml`.
-
-# Bug-compatible with PSCB — PowerModels carries no storage
-parameters for a generator ("No way to define storage parameters for gens in PM", PSCB's
-own comment), so `make_hydro_reservoir` there produces a plain `HydroDispatch`, silently
-dropping the reservoir, instead of a `HydroTurbine`/`HydroReservoir` pair. Fix tracked
-upstream; not fixed here.
-"""
-make_hydro_reservoir!(sys::OpenAPISystem, reg::IdRegistry, bus_id::Int, pm_gen::Dict,
     gen_name::AbstractString, sys_mbase::Float64) =
     _make_hydro_dispatch_body!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 
@@ -375,12 +382,7 @@ function make_renewable_dispatch!(
     _set_remote_regulated_bus!(component, reg, pm_gen, bus_id)
     set_value!(component, :operation_cost, make_renewable_cost())
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating, _natural_value(rating, mbase), "MVA")
     set_value!(component, :reactive_power_limits,
         _natural_value(reactive_power_limits, mbase), "MVAr")
@@ -410,12 +412,7 @@ function make_renewable_nondispatch!(
     set_value!(component, :available, Bool(pm_gen["gen_status"]))
     set_value!(component, :bus, bus_id)
     set_value!(component, :prime_mover_type, prime_mover_type(get(pm_gen, "type", "OT")))
-    set_value!(component, :active_power_setpoint,
-        _natural_value(pm_gen["pg"] * base_conversion, mbase),
-        "MW")
-    set_value!(component, :reactive_power_setpoint,
-        _reactive_power_setpoint(pm_gen,
-            _natural_value(pm_gen["qg"] * base_conversion, mbase)), "MVAr")
+    _set_power_setpoints!(component, pm_gen, base_conversion, mbase)
     set_value!(component, :rating,
         _natural_value(Float64(pm_gen["pmax"]) * base_conversion, mbase), "MVA")
     set_value!(component, :power_factor_setpoint, nothing, "1")
@@ -552,8 +549,7 @@ end
 [`GENERATOR_MAPPING_PM`](@ref). A `nothing` unit type matches any unit type for that fuel.
 """
 const GENERATOR_MAPPING_ENTRIES_PM = (
-    "HydroTurbine" => (("HYDRO", nothing), ("HYDRO", "HYDRO")),
-    "HydroDispatch" => (("HYDRO", "ROR"),),
+    "HydroDispatch" => (("HYDRO", nothing),),
     "RenewableDispatch" => (
         ("SOLAR", "PV"),
         ("SOLAR", "UN"),
@@ -634,8 +630,6 @@ _make_generator!(::Val{:ThermalStandard}, sys, reg, bus_id, pm_gen, gen_name, sy
     make_thermal_generator!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 _make_generator!(::Val{:HydroDispatch}, sys, reg, bus_id, pm_gen, gen_name, sys_mbase) =
     make_hydro_dispatch!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
-_make_generator!(::Val{:HydroTurbine}, sys, reg, bus_id, pm_gen, gen_name, sys_mbase) =
-    make_hydro_reservoir!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 _make_generator!(::Val{:RenewableDispatch}, sys, reg, bus_id, pm_gen, gen_name, sys_mbase) =
     make_renewable_dispatch!(sys, reg, bus_id, pm_gen, gen_name, sys_mbase)
 _make_generator!(
@@ -682,6 +676,29 @@ function _make_generator!(
 end
 
 """
+Record the solved power of an in-service generator, its `QG` and `PG` in per unit on the
+system base, under the component type it is registered as. An out-of-service generator has
+no row.
+"""
+function _record_generator_outputs!(
+    rec::RecordedOutputs,
+    reg::IdRegistry,
+    type_name::AbstractString,
+    gen_entry::Dict,
+    gen_name::AbstractString,
+)
+    if !Bool(gen_entry["gen_status"])
+        return
+    end
+    id = get_id(reg, type_name, gen_name)
+    record_output!(
+        rec, "PowerFlowGeneratorReactivePower", type_name, id, gen_name, gen_entry["qg"])
+    record_output!(
+        rec, "PowerFlowGeneratorActivePower", type_name, id, gen_name, gen_entry["pg"])
+    return
+end
+
+"""
 Create one generator per `data["gen"]` entry and one storage device per
 `data["storage"]` entry.
 
@@ -690,7 +707,12 @@ injector components. `data["gen"]` must exist (mirrors `read_loads!`'s stance on
 `data["load"]`); `data["storage"]` is genuinely optional — plain Matpower cases never
 carry one — so its absence is not an error.
 """
-function read_generation!(sys::OpenAPISystem, data::Dict; kwargs...)
+function read_generation!(
+    sys::OpenAPISystem,
+    rec::RecordedOutputs,
+    data::Dict;
+    kwargs...,
+)
     if !haskey(data, "gen")
         throw(IS.DataFormatError("pm_data has no generators"))
     end
@@ -704,22 +726,27 @@ function read_generation!(sys::OpenAPISystem, data::Dict; kwargs...)
 
     for (gen_key, gen_entry) in _sorted_pm_entries(data["gen"])
         pm_gen = merge(gen_entry,
-            Dict("voltage_regulating" => _gen_regulates_voltage(bus_types, gen_entry)))
+            Dict(
+                "voltage_regulating" => _gen_regulates_voltage(bus_types, gen_entry),
+                "swing_bus" => _gen_at_swing_bus(bus_types, gen_entry),
+            ))
         gen_name = String(_get_name(pm_gen))
         bus_id = get_bus_id(reg, Int(pm_gen["gen_bus"]))
         fuel = get(pm_gen, "fuel", "OTHER")
         unit_type = get(pm_gen, "type", "OT")
         type_name = get_generator_type(fuel, unit_type, GENERATOR_MAPPING_PM)
+        built_as = type_name
         if !isempty(records) &&
            _apply_generator_dynamics!(
             sys, reg, records, used, type_name, bus_id, pm_gen, gen_name, sys_mbase,
             frequency,
         )
-            record_source!(reg, "gen", gen_key)
-            continue
+            built_as = "Source"
+        else
+            _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
+                sys_mbase)
         end
-        _make_generator!(Val(Symbol(type_name)), sys, reg, bus_id, pm_gen, gen_name,
-            sys_mbase)
+        _record_generator_outputs!(rec, reg, built_as, gen_entry, gen_name)
         record_source!(reg, "gen", gen_key)
     end
     _report_unused_dynamics(records, used)
