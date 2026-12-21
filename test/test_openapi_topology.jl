@@ -788,7 +788,9 @@ end
         PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "frankenstein_70.raw")),
     )
     @test PFP.get_value(_acbus(sys, 1008), :voltage_setpoint) == 1.03376
-    err = _build_error(PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "case25_v35_savnwb.raw")))
+    unknown_bus_case =
+        joinpath(@__DIR__, "fixtures", "case25_v35_unknown_regulated_buses.raw")
+    err = _build_error(PFP.PowerModelsData(unknown_bus_case))
     @test err isa IS.DataFormatError
     @test string(err) == string(
         IS.DataFormatError(
