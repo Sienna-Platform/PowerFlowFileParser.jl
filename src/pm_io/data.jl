@@ -1288,6 +1288,20 @@ function correct_branch_directions!(data::Dict{String, <:Any})
             branch["shift"] = -branch_orginal["shift"]
             branch["angmin"] = -branch_orginal["angmax"]
             branch["angmax"] = -branch_orginal["angmin"]
+            if haskey(branch, "ext") && haskey(branch["ext"], "metered_end")
+                metered_end = branch["ext"]["metered_end"]
+                if metered_end == "from"
+                    branch["ext"]["metered_end"] = "to"
+                elseif metered_end == "to"
+                    branch["ext"]["metered_end"] = "from"
+                else
+                    throw(
+                        DataFormatError(
+                            "Branch $i has metered_end=$(repr(metered_end)); expected \"from\" or \"to\"",
+                        ),
+                    )
+                end
+            end
             for (from_key, to_key) in (("pf", "pt"), ("qf", "qt"))
                 delete!(branch, from_key)
                 delete!(branch, to_key)
