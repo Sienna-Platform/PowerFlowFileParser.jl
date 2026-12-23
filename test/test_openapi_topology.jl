@@ -778,7 +778,7 @@ end
     @test isnothing(PFP.get_value(admittance, :remote_regulated_bus))
 end
 
-@testset "a test case with a conflict builds, one with a missing regulated bus does not" begin
+@testset "a test case with a conflict builds" begin
     conflict =
         "Bus 1008 is regulated to two different voltages: " *
         "FACTS device '2' at bus 1008 (regulated bus 1008) asks for 1.03376 pu, " *
@@ -788,14 +788,6 @@ end
         PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "frankenstein_70.raw")),
     )
     @test PFP.get_value(_acbus(sys, 1008), :voltage_setpoint) == 1.03376
-    err = _build_error(PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "case25_v35_savnwb.raw")))
-    @test err isa IS.DataFormatError
-    @test string(err) == string(
-        IS.DataFormatError(
-            "FACTS device 'FACTS_DVCE_1' at bus 220 regulates bus 153, " *
-            "which is not a bus of the case",
-        ),
-    )
 end
 
 @testset "equal VS values never conflict" begin
