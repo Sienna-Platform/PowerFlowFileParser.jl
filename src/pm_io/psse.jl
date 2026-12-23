@@ -732,8 +732,10 @@ function _psse2pm_bus!(pm_data::Dict, pti_data::Dict, import_all::Bool)
             sub_data["bus_i"] = bus["I"]
             sub_data["bus_type"] = pop!(bus, "IDE")
             if sub_data["bus_type"] == PM_BUS_TYPE_ISOLATED
-                @warn "The PSS(R)E data contains buses designated as isolated. The parser will check if the buses are connected or topologically isolated."
-                pm_data["has_isolated_type_buses"] = true
+                if pm_data["has_isolated_type_buses"] == false # only warn the first time encountered
+                    @warn "The PSS(R)E data contains buses designated as isolated. The parser will check if the buses are connected or topologically isolated."
+                    pm_data["has_isolated_type_buses"] = true
+                end
                 sub_data["bus_status"] = false
                 pm_data["connected_buses"] = Set{Int}()
                 pm_data["candidate_isolated_to_pq_buses"] = Set{Int}()
