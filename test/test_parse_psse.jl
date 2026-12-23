@@ -158,13 +158,30 @@ end
         key, transformer = find_branch(pm, "transformer", 109, 104)
         @test transformer["ext"]["NMETR"] == stored
         @test transformer["ext"]["metered_end"] == expected
-        @test all(!haskey(t["ext"], "metered_end") for t in values(pm["3w_transformer"]))
         if nmetr == "1"
             check_openapi_ext(pm, "branch", key, expected)
         end
     end
     @test_throws DataFormatError parse_raw(
         replace_field(raw33, transformer_prefix, 10, "3"),
+    )
+
+    three_winding_prefix = "   109,   104,   107,'1 '"
+    for (nmetr, nonmetered_winding) in (("1", 1), ("2", 2), ("3", 3))
+        pm = parse_raw(replace_field(raw33, three_winding_prefix, 10, nmetr))
+        transformer = only(
+            t for t in values(pm["3w_transformer"]) if
+            t["source_id"][2:4] == [109, 104, 107]
+        )
+        @test transformer["ext"]["NMETR"] == nonmetered_winding
+        @test !haskey(transformer["ext"], "metered_end")
+        for (winding, name) in enumerate(("primary", "secondary", "tertiary"))
+            @test transformer["ext"]["metered_end_$name"] ==
+                  (winding == nonmetered_winding ? "to" : "from")
+        end
+    end
+    @test_throws DataFormatError parse_raw(
+        replace_field(raw33, three_winding_prefix, 10, "4"),
     )
 
     raw35 =
