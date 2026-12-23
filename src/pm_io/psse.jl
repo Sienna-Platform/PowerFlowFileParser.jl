@@ -185,9 +185,9 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             end
             if first(branch["CKT"]) != '@' && first(branch["CKT"]) != '*'
                 sub_data = Dict{String, Any}()
-                # a negative terminal bus number marks the metered end; the bus is its magnitude
                 from_bus_number = abs(pop!(branch, "I"))
-                to_bus_number = abs(pop!(branch, "J"))
+                signed_to_bus_number = pop!(branch, "J")
+                to_bus_number = abs(signed_to_bus_number)
                 ckt = branch["CKT"]
                 sub_data["f_bus"] =
                     _nb_target(
@@ -229,6 +229,21 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 sub_data["ext"] = Dict{String, Any}(
                     "LEN" => pop!(branch, "LEN"),
                 )
+                if haskey(branch, "MET")
+                    sub_data["ext"]["metered_end"] =
+                        if branch["MET"] <= 1
+                            "from"
+                        else
+                            "to"
+                        end
+                else
+                    sub_data["ext"]["metered_end"] =
+                        if signed_to_bus_number < 0
+                            "to"
+                        else
+                            "from"
+                        end
+                end
                 # Records from v34 on carry a NAME; it is kept verbatim, like a transformer's.
                 if haskey(branch, "NAME")
                     sub_data["ext"]["psse_name"] = pop!(branch, "NAME")
@@ -1395,6 +1410,18 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "MAG2" => transformer["MAG2"],
                 )
                 _import_transformer_psse_metadata!(sub_data["ext"], transformer)
+                nmetr = transformer["NMETR"]
+                if nmetr == 1
+                    sub_data["ext"]["metered_end"] = "to"
+                elseif nmetr == 2
+                    sub_data["ext"]["metered_end"] = "from"
+                else
+                    throw(
+                        DataFormatError(
+                            "Transformer $(_transformer_identity_label(identity)) circuit '$(identity[4])' has NMETR=$nmetr; expected 1 or 2",
+                        ),
+                    )
+                end
 
                 if pm_data["source_version"] ∈ PSSE_LEGACY_RATING_VERSIONS
                     sub_data["rate_a"] = pop!(transformer, "RATA1")
@@ -2192,6 +2219,18 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 )
             else
                 error("Unsupported PSS(R)E source version: $(pm_data["source_version"])")
+            end
+            meter = uppercase(strip(dcline["METER"]))
+            if meter == "R"
+                sub_data["ext"]["metered_end"] = "from"
+            elseif meter == "I"
+                sub_data["ext"]["metered_end"] = "to"
+            else
+                throw(
+                    DataFormatError(
+                        "Two-terminal DC line $(sub_data["name"]) has METER=$(repr(dcline["METER"])); expected R or I",
+                    ),
+                )
             end
 
             sub_data["source_id"] = [
