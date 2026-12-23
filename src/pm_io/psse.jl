@@ -152,6 +152,26 @@ function _import_transformer_psse_metadata!(ext::Dict{String, Any}, transformer:
     return
 end
 
+function _import_three_winding_metered_ends!(
+    ext::Dict{String, Any},
+    transformer::Dict,
+    identity::Tuple,
+)
+    nmetr = transformer["NMETR"]
+    if nmetr in (1, 2, 3)
+        for (winding, name) in enumerate(("primary", "secondary", "tertiary"))
+            ext["metered_end_$name"] = winding == nmetr ? "to" : "from"
+        end
+        return
+    end
+    throw(
+        DataFormatError(
+            "Three-winding transformer $(_transformer_identity_label(identity)) " *
+            "circuit '$(identity[4])' has NMETR=$nmetr; expected 1, 2, or 3",
+        ),
+    )
+end
+
 "Imports remaining keys from a source component into detestation component, excluding keys in `exclude`"
 function _import_remaining_keys!(comp_dest::Dict, comp_src::Dict; exclude = [])
     for (k, v) in comp_src
@@ -1888,6 +1908,7 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "NOMV3" => transformer["NOMV3"],
                 )
                 _import_transformer_psse_metadata!(sub_data["ext"], transformer)
+                _import_three_winding_metered_ends!(sub_data["ext"], transformer, identity)
 
                 for prefix in TRANSFORMER3W_PARAMETER_NAMES
                     for i in 1:length(WINDING_NAMES)
