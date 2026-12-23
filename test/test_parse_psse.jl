@@ -166,6 +166,47 @@ end
         replace_field(raw33, transformer_prefix, 10, "3"),
     )
 
+    transformer30_prefix = "112,113,     0,'G1'"
+    for nmetr in ("1", "2")
+        raw = replace_field(raw30, transformer30_prefix, 10, nmetr)
+        lines = split(raw, '\n')
+        first_line = only(findall(line -> startswith(line, transformer30_prefix), lines))
+        record = join(lines[first_line:(first_line + 3)], '\n')
+        fields = split(lines[first_line], ','; keepempty = true)
+        fields[1:4] = ["113", "112", "0", "'G2'"]
+        parallel = join([join(fields, ','); lines[(first_line + 1):(first_line + 3)]], '\n')
+        raw = replace(raw, record => record * "\n" * parallel)
+        original = parse_raw(raw; validate = false)
+        corrected = parse_raw(raw)
+        reversed = 0
+        for (i, j) in ((112, 113), (113, 112))
+            _, before = find_branch(original, "transformer", i, j)
+            _, after = find_branch(corrected, "transformer", i, j)
+            if before["f_bus"] != after["f_bus"]
+                reversed += 1
+                @test after["ext"]["NMETR"] == 3 - before["ext"]["NMETR"]
+            else
+                @test after["ext"]["NMETR"] == before["ext"]["NMETR"]
+            end
+            nonmetered_bus(branch) =
+                if branch["ext"]["NMETR"] == 1
+                    branch["f_bus"]
+                else
+                    branch["t_bus"]
+                end
+            metered_bus(branch) =
+                if branch["ext"]["metered_end"] == "from"
+                    branch["f_bus"]
+                else
+                    branch["t_bus"]
+                end
+            @test nonmetered_bus(after) == nonmetered_bus(before)
+            @test metered_bus(after) == metered_bus(before)
+            @test metered_bus(after) != nonmetered_bus(after)
+        end
+        @test reversed >= 1
+    end
+
     three_winding_prefix = "   109,   104,   107,'1 '"
     for (nmetr, nonmetered_winding) in (("1", 1), ("2", 2), ("3", 3))
         pm = parse_raw(replace_field(raw33, three_winding_prefix, 10, nmetr))
