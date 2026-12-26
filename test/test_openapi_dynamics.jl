@@ -199,6 +199,11 @@ end
     dyr = PFP.parse_dyr(joinpath(DYNAMICS_DYR_DIR, "Benchmark_4ger_33_2015.dyr"))
     @test_throws IS.DataFormatError PFP.build_openapi_system(pm, dyr)
 
+    pm.data["base_frequency"] = 50.0
+    sys = PFP.build_openapi_system(pm, dyr)
+    @test PFP.PC.get_frequency(PFP.get_document(sys)) == 50.0
+    @test all(PFP.get_value(i, :frequency_ref) == 50.0 for i in dynamic_injections(sys))
+
     sys = dynamics_system("240_bus_new_2.raw", "240_bus_remap2_dera2.dyr")
     @test !isempty(PFP.get_components(sys, "AggregateDistributedGenerationA"))
     @test isempty(dynamic_link_problems(sys))
