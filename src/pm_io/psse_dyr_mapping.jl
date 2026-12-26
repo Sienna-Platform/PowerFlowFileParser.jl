@@ -641,7 +641,7 @@ const DYR_MODEL_TABLE = Dict{String, DyrModel}(
                 "db" => DyrReal(31),
                 "Tsa" => DyrReal(32),
                 "Tsb" => DyrReal(33),
-                "R_lim" => DyrUpDown(35, 34),
+                "R_lim" => DyrUpDown(34, 35),
             ],
         ),
         ],

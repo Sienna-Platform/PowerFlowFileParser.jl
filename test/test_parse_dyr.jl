@@ -231,6 +231,17 @@ end
     @test [governor["K$i"] for i in 1:2:7] == [1.0, 0.3471, 0.3093, 0.0]
 end
 
+@testset "dyr: GGOV1 rate limits" begin
+    # The public records end in Rup = 99 and Rdown = -99.
+    governors = [
+        dyr_fields(rec, "turbine_governor_dynamics") for
+        rec in dyr_all(dyr_records("ACTIVSg2000_dynamics.dyr")) if
+        dyr_type(rec, "turbine_governor_dynamics") == "GeneralGovModel"
+    ]
+    @test length(governors) == 367
+    @test all(g["R_lim"] == (up = 99.0, down = -99.0) for g in governors)
+end
+
 @testset "dyr: 2000 bus" begin
     records = dyr_records("ACTIVSg2000_dynamics.dyr")
     @test length(dyr_all(records)) == 435
