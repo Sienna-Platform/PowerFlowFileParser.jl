@@ -121,14 +121,15 @@ end
 """
 An empty document with the system frequency of the case, in Hz. A RAW header states it
 (`BASFRQ`), and the reader takes 60 Hz for an empty field. A MATPOWER case has none, so its
-document does not state one. The same is true for a value that is not positive, with a warning.
+document does not state one. The same is true for a value that is not positive and finite, with
+a warning.
 """
 function _empty_document(data::Dict)
     if !haskey(data, "base_frequency")
         return PC.SystemDocument()
     end
     frequency = Float64(data["base_frequency"])
-    if frequency <= 0.0
+    if !_is_valid_frequency(frequency)
         @warn "The case header gives a system frequency of $frequency Hz. The document does not state a frequency, so its reader uses a default."
         return PC.SystemDocument()
     end

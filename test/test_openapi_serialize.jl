@@ -173,15 +173,16 @@ end
         # An empty field takes the 60 Hz default of the reader.
         sys = PFP.build_openapi_system(_case_with_frequency(dir, ""))
         @test PFP.PC.get_frequency(PFP.get_document(sys)) == 60.0
-        # A frequency of zero has no meaning, and the document cannot hold it.
-        raw = _case_with_frequency(dir, "0.0")
-        zero_hz =
-            @test_logs (:warn, r"system frequency of 0.0 Hz") match_mode = :any _round_trip(
-                PFP.build_openapi_system(raw),
-            )
-        @test !haskey(zero_hz, "frequency")
+        # These values have no meaning, and the document cannot hold them.
         dyr = joinpath(DATA_DIR, "psse_dyr", "TestGENCLS.dyr")
-        @test_throws IS.DataFormatError PFP.build_openapi_system(raw, dyr)
+        for frequency in ("0.0", "NaN", "Inf")
+            raw = _case_with_frequency(dir, frequency)
+            document =
+                @test_logs (:warn, Regex("system frequency of $frequency Hz")) match_mode =
+                    :any _round_trip(PFP.build_openapi_system(raw))
+            @test !haskey(document, "frequency")
+            @test_throws IS.DataFormatError PFP.build_openapi_system(raw, dyr)
+        end
     end
     # The header of this version 30 file ends before the frequency.
     v30 = joinpath(@__DIR__, "fixtures", "v30_bus_shunt.raw")
