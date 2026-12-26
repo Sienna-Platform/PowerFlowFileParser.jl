@@ -427,6 +427,19 @@ const DYR_BROKEN_MODELS = Dict{String, String}(
     "EXAC1A" => "the psy5 mapping gives 14 parameters and has no Vr_lim, which the schema requires",
 )
 
+"""
+Warn when an IEEEG1 record names a second unit, on the low-pressure shaft. The schema has no
+field for its bus `JBUS` and id `M`, so the document holds only the fractions `K2` to `K8`.
+"""
+function _warn_second_unit(values::Vector{Float64}, context::AbstractString)
+    bus = _dyr_integer(_dyr_param(values, 1, context), context)
+    if !iszero(bus)
+        id = _dyr_integer(_dyr_param(values, 2, context), context)
+        @warn "$context: the governor also drives unit $id at bus $bus. The schema has no field for a second unit, so the document does not have this link."
+    end
+    return
+end
+
 # Union of the field names that the table gives to each (class, type).
 function _dyr_block_fields()
     fields = Dict{Tuple{String, String}, Set{String}}()
@@ -530,6 +543,9 @@ function _dyr_assemble_bus(bus::Int, bus_data::Dict{Tuple{String, String}, Vecto
         if !haskey(DYR_MODEL_TABLE, model)
             @warn "$model at bus $bus, id $id, not supported. Skipping data."
             continue
+        end
+        if model == "IEEEG1"
+            _warn_second_unit(bus_data[(model, id)], context)
         end
         entry = DYR_MODEL_TABLE[model]
         if get!(kinds, id, entry.kind) != entry.kind
