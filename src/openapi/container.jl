@@ -31,7 +31,8 @@ base records that base in the component's own `base_power` and rides as
 const UNIT_SYSTEMS = ("NATURAL_UNITS", "COMPONENT_BASE")
 
 function OpenAPISystem(
-    base_power::Float64;
+    base_power::Float64,
+    document::PC.SystemDocument = PC.SystemDocument();
     power_units::AbstractString = "NATURAL_UNITS",
 )
     if !(power_units in UNIT_SYSTEMS)
@@ -41,7 +42,6 @@ function OpenAPISystem(
             ),
         )
     end
-    document = PC.SystemDocument()
     return OpenAPISystem(
         document,
         IdRegistry(document),

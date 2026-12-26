@@ -154,3 +154,41 @@ end
     @test length(PFP.PC.get_components(doc, "ACBus")) == 1
     @test length(PFP.PC.get_components(doc, "Area")) == 1
 end
+
+"""The 14 bus case with `frequency` in the place of the base frequency of its header."""
+function _case_with_frequency(dir, frequency)
+    header, rest = split(read_fixture(FOURTEEN_BUS_FIXTURE), "\n"; limit = 2)
+    path = joinpath(dir, "case.raw")
+    write(path, replace(header, "60.00" => frequency), "\n", rest)
+    return path
+end
+
+@testset "the document states the system frequency of the RAW header" begin
+    mktempdir() do dir
+        for frequency in (50.0, 60.0)
+            sys = PFP.build_openapi_system(_case_with_frequency(dir, "$frequency"))
+            @test PFP.PC.get_frequency(PFP.get_document(sys)) == frequency
+            @test _round_trip(sys)["frequency"] == frequency
+        end
+        # An empty field takes the 60 Hz default of the reader.
+        sys = PFP.build_openapi_system(_case_with_frequency(dir, ""))
+        @test PFP.PC.get_frequency(PFP.get_document(sys)) == 60.0
+        # These values have no meaning, and the document cannot hold them.
+        dyr = joinpath(DATA_DIR, "psse_dyr", "TestGENCLS.dyr")
+        for frequency in ("0.0", "NaN", "Inf")
+            raw = _case_with_frequency(dir, frequency)
+            document =
+                @test_logs (:warn, Regex("system frequency of $frequency Hz")) match_mode =
+                    :any _round_trip(PFP.build_openapi_system(raw))
+            @test !haskey(document, "frequency")
+            @test_throws IS.DataFormatError PFP.build_openapi_system(raw, dyr)
+        end
+    end
+    # The header of this version 30 file ends before the frequency.
+    v30 = joinpath(@__DIR__, "fixtures", "v30_bus_shunt.raw")
+    sys = PFP.build_openapi_system(v30)
+    @test PFP.PC.get_frequency(PFP.get_document(sys)) == 60.0
+    # MATPOWER has no frequency.
+    matpower = joinpath(@__DIR__, "fixtures", "matpower_generators.m")
+    @test !haskey(_round_trip(PFP.build_openapi_system(matpower)), "frequency")
+end

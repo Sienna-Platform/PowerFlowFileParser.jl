@@ -197,6 +197,51 @@ end
     @test avr["V_lim"] == (min = -50.0, max = 50.0)
 end
 
+@testset "dyr: IEEEG1 parameters" begin
+    ieeeg1(values) = PFP.parse_dyr_text(
+        "101 'GENCLS' 1 3.1 2.0 /\n101 'IEEEG1' 1 " * join(values, " ") * " /",
+    )
+    # JBUS, M, then K to K8. All values differ, so a value in the wrong place cannot pass.
+    parameters = [
+        102, 7, 20.5, 0.21, 0.02, 0.23, 0.6, -0.7, 0.95, 0.05, 0.31,
+        0.41, 0.11, 8.1, 0.42, 0.12, 0.45, 0.13, 0.14, 0.51, 0.04, 0.15,
+    ]
+    # The schema has no field for the second unit, 7 at bus 102, so a warning names it.
+    rec =
+        @test_logs (:warn, r"bus 101, model IEEEG1, id 1: .*unit 7 at bus 102") PFP.assemble_dyr(
+            ieeeg1(parameters),
+        )[101]["1"]
+    @test dyr_type(rec, "turbine_governor_dynamics") == "IEEETurbineGov1"
+    @test dyr_fields(rec, "turbine_governor_dynamics") == Dict{String, Any}(
+        "K" => 20.5, "T1" => 0.21, "T2" => 0.02, "T3" => 0.23, "U0" => 0.6, "U_c" => -0.7,
+        "valve_position_limits" => (min = 0.05, max = 0.95), "T4" => 0.31,
+        "K1" => 0.41, "K2" => 0.11, "T5" => 8.1, "K3" => 0.42, "K4" => 0.12,
+        "T6" => 0.45, "K5" => 0.13, "K6" => 0.14, "T7" => 0.51, "K7" => 0.04, "K8" => 0.15,
+    )
+    @test_logs PFP.assemble_dyr(ieeeg1([0; 0; parameters[3:end]]))
+
+    # A record without JBUS and M is too short, and not a shifted governor.
+    @test_throws DataFormatError PFP.assemble_dyr(ieeeg1(parameters[3:end]))
+
+    # The public record of bus 2056
+    rec = dyr_records("ACTIVSg2000_dynamics.dyr")[2056]["1"]
+    governor = dyr_fields(rec, "turbine_governor_dynamics")
+    @test governor["K"] == 20.0
+    @test governor["valve_position_limits"] == (min = 0.0, max = 1.1911)
+    @test [governor["K$i"] for i in 1:2:7] == [1.0, 0.3471, 0.3093, 0.0]
+end
+
+@testset "dyr: GGOV1 rate limits" begin
+    # The public records end in Rup = 99 and Rdown = -99.
+    governors = [
+        dyr_fields(rec, "turbine_governor_dynamics") for
+        rec in dyr_all(dyr_records("ACTIVSg2000_dynamics.dyr")) if
+        dyr_type(rec, "turbine_governor_dynamics") == "GeneralGovModel"
+    ]
+    @test length(governors) == 367
+    @test all(g["R_lim"] == (up = 99.0, down = -99.0) for g in governors)
+end
+
 @testset "dyr: 2000 bus" begin
     records = dyr_records("ACTIVSg2000_dynamics.dyr")
     @test length(dyr_all(records)) == 435

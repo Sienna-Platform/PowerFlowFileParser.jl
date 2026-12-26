@@ -360,6 +360,8 @@ function _set_dynamic_injector!(component, reg::IdRegistry, gen_name::AbstractSt
     return
 end
 
+_is_valid_frequency(frequency::Float64) = isfinite(frequency) && frequency > 0.0
+
 """
 System frequency in Hz from the RAW case header (`BASFRQ`). Needed only when there is
 dynamic data; without it the value is unused.
@@ -376,8 +378,12 @@ function _dynamics_frequency(data::Dict, records::DynamicRecords)
         )
     end
     frequency = Float64(data["base_frequency"])
-    if frequency <= 0.0
-        throw(IS.DataFormatError("base_frequency must be positive, got $frequency"))
+    if !_is_valid_frequency(frequency)
+        throw(
+            IS.DataFormatError(
+                "base_frequency must be positive and finite, got $frequency",
+            ),
+        )
     end
     return frequency
 end
