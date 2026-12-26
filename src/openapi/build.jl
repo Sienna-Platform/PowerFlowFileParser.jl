@@ -83,6 +83,7 @@ the document PowerSystems' `ComponentBaseUnit` importer expects. Keyword argumen
 reader unconsumed.
 
 The document holds the inputs of the case.
+It states the system frequency of a RAW header. A MATPOWER case has none.
 A machine regulates a bus voltage when it is in service, sits at a bus of type 2 or 3, and has
 a machine control mode (`WMOD`) other than 2 or 3.
 It then writes no reactive power setpoint.
@@ -118,6 +119,23 @@ function build_openapi_system(
 end
 
 """
+An empty document with the system frequency of the case, in Hz. A RAW header states it
+(`BASFRQ`), and the reader takes 60 Hz for an empty field. A MATPOWER case has none, so its
+document does not state one. The same is true for a value that is not positive, with a warning.
+"""
+function _empty_document(data::Dict)
+    if !haskey(data, "base_frequency")
+        return PC.SystemDocument()
+    end
+    frequency = Float64(data["base_frequency"])
+    if frequency <= 0.0
+        @warn "The case header gives a system frequency of $frequency Hz. The document does not state a frequency, so its reader uses a default."
+        return PC.SystemDocument()
+    end
+    return PC.SystemDocument(; frequency = frequency)
+end
+
+"""
 Build the input document of `pm_data` and, in the same pass, record the solved operating
 point the case file carries: every bus voltage, the active and reactive power of every
 in-service machine, and the branch flows when the file has them.
@@ -132,7 +150,11 @@ function _build_power_flow_case(
     if isempty(data["bus"])
         throw(IS.DataFormatError("pm_data has no buses"))
     end
-    sys = OpenAPISystem(Float64(data["baseMVA"]); power_units = power_units)
+    sys = OpenAPISystem(
+        Float64(data["baseMVA"]),
+        _empty_document(data);
+        power_units = power_units,
+    )
     rec = RecordedOutputs(data["source_type"])
 
     read_loadzones!(sys, data; kwargs...)
