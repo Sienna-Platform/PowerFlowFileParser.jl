@@ -68,6 +68,13 @@ end
     @test PFP.get_ext(sys, PFP.get_value(switch, :id))["metered_end"] == "to"
 end
 
+@testset "metered_end: a switch in the branch section, MET = '$met'" for (met, expected) in
+                                                                         (
+    ("", "from"), (1, "from"), (2, "to"))
+    pm = _v33_case(; branches = _line_record(1, 2, "@1", met))
+    @test only(values(pm.data["breaker"]))["ext"]["metered_end"] == expected
+end
+
 @testset "metered_end: a negative J marks bus J" begin
     pm = _v33_case(; branches = _line_record(1, -2, "A", 1))
     @test _metered_buses(pm) == Dict("A" => 2)

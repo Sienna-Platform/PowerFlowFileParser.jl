@@ -176,6 +176,9 @@ function _metered_end(met::Real)
     return "from"
 end
 
+# A blank field of a switch record stays text. The default is bus I.
+_metered_end(::AbstractString) = "from"
+
 """
     _psse2pm_branch!(pm_data, pti_data)
 
