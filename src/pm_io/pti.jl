@@ -2450,7 +2450,7 @@ function _parse_pti_data(data_io::IO)
                 while line_index <= length(data_lines)
                     line = data_lines[line_index]
 
-                    if startswith(line, "0 /") || startswith(line, "Q")
+                    if occursin(r"^\s*0\s*(/|$)", line) || startswith(line, "Q")
                         if !isempty(temporal_ic_elements)
                             last_entry_elements = temporal_ic_elements[end]
 
