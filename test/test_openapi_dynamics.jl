@@ -7,7 +7,7 @@ dynamics_system(raw::AbstractString, dyr::AbstractString) = PFP.build_openapi_sy
 )
 
 const DYNAMIC_INJECTION_TYPES =
-    ("DynamicGenerator", "DynamicInverter", "AggregateDistributedGenerationA")
+    ("DynamicGenerator", "DynamicInverter", "AggregateDistributedGenerationA", "REGFMB1")
 
 dynamic_injections(sys) =
     [c for t in DYNAMIC_INJECTION_TYPES for c in PFP.get_components(sys, t)]
@@ -111,10 +111,54 @@ end
     @test PFP.get_value(inverter, :current_limitation) === nothing
     @test PFP.get_value(inverter, :frequency_ref) == 60.0
     plls = PFP.get_components(sys, "FixedFrequency")
-    @test only(plls).frequency == 60.0
+    @test only(plls).frequency == 1.0
+    for type_name in ("ActiveRenewableControllerAB", "ReactiveRenewableControllerAB")
+        control = only(PFP.get_components(sys, type_name))
+        @test PFP.get_value(control, :branch_id_control) == "0"
+        @test PFP.get_value(control, :plant_flag)
+    end
     @test only(PFP.get_components(sys, "RECurrentControlB")).id ==
           PFP.get_value(inverter, :inner_control)
     @test only(PFP.get_components(sys, "FixedDCSource")).voltage == 750.0
+end
+
+@testset "dynamics: new models of a dyr file" begin
+    # A generator with ESST3A and PSS2B, REEC_D without a plant control, and REGFM_B1.
+    text = """
+    101 'GENCLS' 1 3.1 2.0 /
+    101 'ESST3A' 1 0.02 0.2 -0.2 8.0 1.0 5.0 20.0 0.0 99.0 -99.0 1.0 3.67 0.435 5.48 0.01
+        0.0098 3.86 3.33 0.4 99.0 0.0 /
+    101 'PSS2B' 1 1 0 3 0 5 1 2.0 2.0 0.0 2.0 0.0 2.0 0.2 1.0 0.5 0.1 10.0 0.25 0.04 0.2 0.03
+        0.0 0.0 1.0 -1.0 1.0 -1.0 0.1 -0.1 /
+    102 'REGCA1' 1 0 0.02 10.0 0.9 0.4 1.22 1.2 0.8 0.4 -1.3 0.02 0.7 99.0 -99.0 1.0 /
+    102 'USRMDL' 1 'REECDU1' 102 0 6 77 7 20 0 0 0 0 1 0
+        -99 99 0.02 -0.05 0.05 0 1 -1 0 0 0 0 0.02 1 -1 1.1 0.9 0 0 1 1 0 0.02 99 -99 1 -1 1.2 0.02
+        0.5 0.4 1.0 1.2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+        $(join(zeros(20), " ")) 0 0 0.02 0 1 -1 2 0 /
+    103 'USRMDL' 1 'REGFMB1U' 101 1 6 25 14 17 0 0 1 1 1 1 0.05 0 5.0 0.02 0.05 -0.05 0.265
+        2.65 0.2 -0.2 0 0.5 0 100 50 1.0 0.9 2.0 1.5 0.02 0.02 0 0 1.0 0.05 /
+    """
+    pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+    unit = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 103)
+    unit["r_source"], unit["x_source"] = 0.01, 0.15
+    sys = PFP.build_openapi_system(pm, PFP.assemble_dyr(PFP.parse_dyr_text(text)))
+    @test isempty(dynamic_link_problems(sys))
+    block(type_name) = only(PFP.get_components(sys, type_name))
+    @test PFP.get_value(block("ESST3A"), :vg_max) == 3.86
+    @test PFP.get_value(block("PSS2B"), :vst_lim) == [-0.1, 0.1]
+    @test !PFP.get_value(block("ActiveRenewableControllerAD"), :plant_flag)
+    inner = block("RECurrentControlD")
+    @test [(p.x, p.y) for p in PFP.get_value(inner, :vdl_q)] == [(0.5, 0.4), (1.0, 1.2)]
+    @test isempty(PFP.get_value(inner, :vdl_p))
+    # The impedance of the unit is in the RAW file.
+    device = block("REGFMB1")
+    @test (PFP.get_value(device, :re), PFP.get_value(device, :xl)) == (0.01, 0.15)
+    @test PFP.get_value(device, :name) == "generator-103-1"
+    mktempdir() do dir
+        file = joinpath(dir, "system.json")
+        PFP.to_json(sys, file)
+        @test occursin("VDL_q", read(file, String))
+    end
 end
 
 @testset "dynamics: 240 bus WECC" begin

@@ -18,10 +18,8 @@ function _dyr_property(::Type{T}, name::AbstractString) where {T}
     return prop
 end
 
-_resolve_dyr_value(value, ::Dict{String, Int}, ::Float64) = value
-_resolve_dyr_value(value::DyrRef, ids::Dict{String, Int}, ::Float64) = ids[value.class]
-_resolve_dyr_value(::DyrSystemFrequency, ::Dict{String, Int}, frequency::Float64) =
-    frequency
+_resolve_dyr_value(value, ::Dict{String, Int}) = value
+_resolve_dyr_value(value::DyrRef, ids::Dict{String, Int}) = ids[value.class]
 
 """Assign a dynamics field. A field with a declared unit takes its natural unit as the source unit."""
 function _set_dyr_field!(s::Staged{T}, prop::Symbol, value) where {T}
@@ -42,14 +40,19 @@ function _set_dyr_field!(s::Staged{T}, prop::Symbol, value::NamedTuple) where {T
     return
 end
 
+function _set_dyr_field!(s::Staged{T}, prop::Symbol, points::Vector{<:NamedTuple}) where {T}
+    point_type = eltype(fieldtype(T, prop))
+    s.fields[prop] = point_type[point_type(; point...) for point in points]
+    return
+end
+
 function _set_dyr_fields!(
     s::Staged{T},
     component::DyrComponent,
     ids::Dict{String, Int},
-    frequency::Float64,
 ) where {T}
     for name in sort!(collect(keys(component.fields)))
-        value = _resolve_dyr_value(component.fields[name], ids, frequency)
+        value = _resolve_dyr_value(component.fields[name], ids)
         _set_dyr_field!(s, _dyr_property(T, name), value)
     end
     return
@@ -67,17 +70,17 @@ function _emit_dyr_block!(
     id::Int,
     component::DyrComponent,
     ids::Dict{String, Int},
-    frequency::Float64,
 )
     block = stage(_dyr_type(component.type))
     set_value!(block, :id, id)
-    _set_dyr_fields!(block, component, ids, frequency)
+    _set_dyr_fields!(block, component, ids)
     add_component!(sys, block)
     return
 end
 
 # Machine values the `.dyr` file does not hold. psy5 took them from the RAW generator:
-# RSORCE goes to R. XSORCE goes to Xd_p of a classical machine.
+# RSORCE goes to R. XSORCE goes to Xd_p of a classical machine. A grid-forming inverter has
+# both as its impedance.
 _override_machine!(::Val, ::Dict{String, Any}, ::Float64, ::Float64, ::AbstractString) =
     nothing
 
@@ -116,6 +119,18 @@ function _override_machine!(
         x = 1e-6
     end
     fields["Xd_p"] = x
+    return
+end
+
+function _override_machine!(
+    ::Val{:REGFMB1},
+    fields::Dict{String, Any},
+    r::Float64,
+    x::Float64,
+    ::AbstractString,
+)
+    fields["Re"] = r
+    fields["XL"] = x
     return
 end
 
@@ -200,17 +215,18 @@ function _emit_dynamics!(
     base_power::Float64,
     frequency::Float64,
 )
-    injection = stage(PD.AggregateDistributedGenerationA)
+    device = only(components).second
+    injection = stage(_dyr_type(device.type))
     set_value!(injection, :id, next_id!(get_registry(sys)))
     set_value!(injection, :name, name)
     set_value!(injection, :frequency_ref, frequency, "Hz")
     set_value!(injection, :base_power, base_power, "MVA")
-    _set_dyr_fields!(injection, only(components).second, ids, frequency)
+    _set_dyr_fields!(injection, device, ids)
     add_component!(sys, injection)
     return get_value(injection, :id)
 end
 
-# A DER record is the injection itself: it has no separate function blocks.
+# The record of a `:der` model is the injection itself: it has no separate function blocks.
 _dyr_block_classes(::Val, components) = components
 _dyr_block_classes(::Val{:der}, components) = Pair{String, DyrComponent}[]
 
@@ -233,7 +249,7 @@ function make_dynamic_injection!(
     blocks = _dyr_block_classes(Val(record.kind), components)
     ids = Dict{String, Int}(class => next_id!(reg) for (class, _) in blocks)
     for (class, component) in blocks
-        _emit_dyr_block!(sys, ids[class], component, ids, frequency)
+        _emit_dyr_block!(sys, ids[class], component, ids)
     end
     return _emit_dynamics!(
         Val(record.kind), sys, components, ids, name, base_power, frequency,

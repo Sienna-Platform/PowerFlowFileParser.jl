@@ -24,6 +24,12 @@ struct DyrBool <: DyrSource
     index::Int
 end
 
+"Flag that is true if the flags at both indices are true."
+struct DyrBoth <: DyrSource
+    first::Int
+    second::Int
+end
+
 "Parameter that holds an integer code. The schema field is a string."
 struct DyrString <: DyrSource
     index::Int
@@ -72,6 +78,11 @@ struct DyrPoints <: DyrSource
     v1::Int
 end
 
+"Points `(x, y)` from pairs of consecutive values. Pairs of zeros at the end are unused points."
+struct DyrTable <: DyrSource
+    indices::UnitRange{Int}
+end
+
 "Quadratic saturation coefficients `(A, B)` from the pair `Se(1.0), Se(1.2)`."
 struct DyrQuadraticSaturation <: DyrSource
     se1::Int
@@ -90,9 +101,6 @@ struct DyrRef <: DyrSource
 end
 
 Base.:(==)(a::DyrRef, b::DyrRef) = a.class == b.class
-
-"Placeholder for the system frequency in Hz. The `.dyr` file does not hold it."
-struct DyrSystemFrequency end
 
 "One function block of a model: schema class, schema type and field sources."
 struct DyrBlock
@@ -150,6 +158,12 @@ function dyr_value(s::DyrBool, values::Vector{Float64}, context::AbstractString)
     throw(DataFormatError("$context: expected a flag 0 or 1, got $x"))
 end
 
+# Both flags are read first, so that a wrong value in either one is an error.
+function dyr_value(s::DyrBoth, values::Vector{Float64}, context::AbstractString)
+    return dyr_value(DyrBool(s.first), values, context) &
+           dyr_value(DyrBool(s.second), values, context)
+end
+
 dyr_value(s::DyrConst, ::Vector{Float64}, ::AbstractString) = s.value
 
 dyr_value(s::DyrRef, ::Vector{Float64}, ::AbstractString) = s
@@ -193,9 +207,18 @@ function dyr_value(s::DyrPoints, values::Vector{Float64}, context::AbstractStrin
     ]
 end
 
+function dyr_value(s::DyrTable, values::Vector{Float64}, context::AbstractString)
+    points = [
+        (x = _dyr_param(values, i, context), y = _dyr_param(values, i + 1, context))
+        for i in s.indices[1:2:end]
+    ]
+    last_used = findlast(point -> !(iszero(point.x) && iszero(point.y)), points)
+    return points[1:something(last_used, 0)]
+end
+
 """
 Coefficients `(A, B)` of `Se(x) = B (x - A)^2 / x` fitted to `Se(E1)` and `Se(E2)`.
-Same formula as psy5. Zero saturation data gives `(0.0, 0.0)`.
+A zero value gives `(0.0, 0.0)`, no saturation, as in the PSS/E results for `Se(E1) = 0`.
 """
 function _dyr_saturation_coefficients(
     E::NTuple{2, Float64},
@@ -261,6 +284,22 @@ function _dyr_strip_comments(text::AbstractString)
     return join(kept, "\n")
 end
 
+# A record of a user-written model is `bus 'USRMDL' id 'NAME'` and six integers before the
+# values. The third and the fourth integer count the values.
+const DYR_USER_MODEL = "USRMDL"
+
+function _dyr_user_values(values::Vector{Float64}, context::AbstractString)
+    n = sum(i -> _dyr_integer(_dyr_param(values, i, context), context), (3, 4))
+    if length(values) != 6 + n
+        throw(
+            DataFormatError(
+                "$context: the record announces $n values, and it has $(length(values) - 6)",
+            ),
+        )
+    end
+    return values[7:end]
+end
+
 function _dyr_parse_record!(
     parsed::DyrParameters,
     record::AbstractString,
@@ -276,8 +315,15 @@ function _dyr_parse_record!(
     end
     model = String(tokens[2])
     id = String(tokens[3])
+    is_user_model = model == DYR_USER_MODEL
+    if is_user_model
+        if length(tokens) < 4
+            throw(DataFormatError("$location: user model without a name, got `$record`"))
+        end
+        model = String(tokens[4])
+    end
     values = Float64[]
-    for token in tokens[4:end]
+    for token in tokens[(is_user_model ? 5 : 4):end]
         x = tryparse(Float64, token)
         if isnothing(x)
             throw(
@@ -287,6 +333,9 @@ function _dyr_parse_record!(
             )
         end
         push!(values, x)
+    end
+    if is_user_model
+        values = _dyr_user_values(values, "$location: bus $bus, model $model, id $id")
     end
     models = get!(parsed, bus, Dict{Tuple{String, String}, Vector{Float64}}())
     if haskey(models, (model, id))
@@ -352,7 +401,7 @@ An inverter record has `converter`, `active_power_control`, `reactive_power_cont
 
 A `.dyr` file does not hold these values. Phase 2 must set them from the static data:
 `name`, `base_power` and `frequency_ref` of the injection, `R` (RSORCE) and `Xd_p` (XSORCE) of
-`BaseMachine`, `R` of the base machine, and every `DyrSystemFrequency` value.
+`BaseMachine`, `R` of the base machine, and `Re` (RSORCE) and `XL` (XSORCE) of `REGFMB1`.
 """
 struct DyrRecord
     bus::Int
@@ -413,7 +462,7 @@ const DYR_INVERTER_DEFAULTS = Dict{String, DyrComponent}(
     "filter" => DyrComponent("RLFilter", Dict{String, Any}("rf" => 0.0, "lf" => 0.0)),
     "reference_frame_rotation" => DyrComponent(
         "FixedFrequency",
-        Dict{String, Any}("frequency" => DyrSystemFrequency()),
+        Dict{String, Any}("frequency" => 1.0),
     ),
     "dc_source" => DyrComponent("FixedDCSource", Dict{String, Any}("voltage" => 750.0)),
 )
@@ -421,11 +470,6 @@ const DYR_INVERTER_DEFAULTS = Dict{String, DyrComponent}(
 dyr_defaults(::Val{:generator}) = DYR_GENERATOR_DEFAULTS
 dyr_defaults(::Val{:inverter}) = DYR_INVERTER_DEFAULTS
 dyr_defaults(::Val{:der}) = Dict{String, DyrComponent}()
-
-# Models whose psy5 mapping is known to be wrong. A record with one of them is an error.
-const DYR_BROKEN_MODELS = Dict{String, String}(
-    "EXAC1A" => "the psy5 mapping gives 14 parameters and has no Vr_lim, which the schema requires",
-)
 
 """
 Warn when an IEEEG1 record names a second unit, on the low-pressure shaft. The schema has no
@@ -452,6 +496,43 @@ function _dyr_block_fields()
         end
     end
     return fields
+end
+
+# Blocks of a model. The plant control of REEC_D has the same fields as the one of REEC_B, but
+# the types of its outer controls are other ones.
+function _dyr_blocks(
+    model::String,
+    id::String,
+    bus_data::Dict{Tuple{String, String}, Vector{Float64}},
+)
+    blocks = DYR_MODEL_TABLE[model].blocks
+    if model == "REPCA1" && haskey(bus_data, ("REECDU1", id))
+        return [
+            DyrBlock(b.class, replace(b.type, r"AB$" => "AD"), b.fields) for b in blocks
+        ]
+    end
+    return blocks
+end
+
+"""
+Set `Plant_Flag` in the two outer controls. Without a REPCA1 record there is no plant control,
+and its fields stay out of the document.
+"""
+function _set_plant_flag!(components::Dict{String, DyrComponent}, has_plant::Bool)
+    for class in keys(DYR_PLANT_FIELDS)
+        if haskey(components, class)
+            components[class].fields["Plant_Flag"] = has_plant
+        end
+    end
+    return
+end
+
+function _dyr_required_fields(class::String, type::String, has_plant::Bool)
+    fields = DYR_BLOCK_FIELDS[(class, type)]
+    if !haskey(DYR_PLANT_FIELDS, class)
+        return fields
+    end
+    return (has_plant ? union : setdiff)(fields, DYR_PLANT_FIELDS[class])
 end
 
 function _dyr_merge!(
@@ -496,9 +577,13 @@ function _dyr_finish(
     models::Vector{String},
 )
     where_ = "bus $bus, id $id ($(join(models, ", ")))"
+    has_plant = "REPCA1" in models
     for (class, component) in components
         missing_fields =
-            setdiff(DYR_BLOCK_FIELDS[(class, component.type)], keys(component.fields))
+            setdiff(
+                _dyr_required_fields(class, component.type, has_plant),
+                keys(component.fields),
+            )
         if !isempty(missing_fields)
             throw(
                 DataFormatError(
@@ -507,6 +592,7 @@ function _dyr_finish(
             )
         end
     end
+    _set_plant_flag!(components, has_plant)
     for (class, default) in dyr_defaults(Val(kind))
         if !haskey(components, class)
             components[class] = default
@@ -533,13 +619,6 @@ function _dyr_assemble_bus(bus::Int, bus_data::Dict{Tuple{String, String}, Vecto
     models = Dict{String, Vector{String}}()
     for (model, id) in sort!(collect(keys(bus_data)))
         context = "bus $bus, model $model, id $id"
-        if haskey(DYR_BROKEN_MODELS, model)
-            throw(
-                DataFormatError(
-                    "$context: $model is not supported, $(DYR_BROKEN_MODELS[model])",
-                ),
-            )
-        end
         if !haskey(DYR_MODEL_TABLE, model)
             @warn "$model at bus $bus, id $id, not supported. Skipping data."
             continue
@@ -557,7 +636,7 @@ function _dyr_assemble_bus(bus::Int, bus_data::Dict{Tuple{String, String}, Vecto
         end
         id_components = get!(components, id, Dict{String, DyrComponent}())
         push!(get!(models, id, String[]), model)
-        for block in entry.blocks
+        for block in _dyr_blocks(model, id, bus_data)
             _dyr_merge!(id_components, block, bus_data[(model, id)], context)
         end
     end
@@ -574,8 +653,9 @@ Group the models of each (bus, id) into a [`DyrRecord`](@ref). The input comes f
 
 A model that is not in the mapping table gives a warning and is skipped. A (bus, id) with
 missing companion models gives an error: a generator needs a machine and a shaft model, an
-inverter needs REECB1 and REPCA1. A missing exciter, governor or stabilizer, converter,
-filter, DC source or frequency estimator takes the psy5 default.
+inverter needs REECB1 or REECDU1. Without REPCA1, `Plant_Flag` is false. A missing
+exciter, governor or stabilizer, converter, filter, DC source or frequency estimator takes
+the default of [`dyr_defaults`](@ref).
 """
 function assemble_dyr(data::DyrParameters)
     assembled = Dict{Int, Dict{String, DyrRecord}}()

@@ -5,6 +5,7 @@ dyr_all(records) = [rec for bus in values(records) for rec in values(bus)]
 dyr_count(records, kind) = count(rec -> rec.kind == kind, dyr_all(records))
 dyr_fields(rec, class) = PFP.get_component(rec, class).fields
 dyr_type(rec, class) = PFP.get_component(rec, class).type
+const OUTER_CONTROLS = ("active_power_control", "reactive_power_control")
 
 @testset "dyr reader" begin
     text = """
@@ -40,9 +41,6 @@ end
     gencls = "101 'GENCLS' 1 3.1 2.0 /\n"
     @test_logs (:warn, r"FOO.*not supported") PFP.assemble_dyr(
         PFP.parse_dyr_text(gencls * "101 'FOO' 1 1.0 /"),
-    )
-    @test_throws DataFormatError PFP.assemble_dyr(
-        PFP.parse_dyr_text("101 'EXAC1A' 1 1.0 /"),
     )
     # Exciter without a machine
     @test_throws DataFormatError PFP.assemble_dyr(
@@ -98,13 +96,14 @@ end
             @test dyr_type(rec, "dc_source") == "FixedDCSource"
             @test dyr_fields(rec, "dc_source")["voltage"] == 750.0
             @test dyr_type(rec, "filter") == "RLFilter"
-            @test typeof(dyr_fields(rec, "reference_frame_rotation")["frequency"]) ==
-                  PFP.DyrSystemFrequency
+            @test dyr_fields(rec, "reference_frame_rotation")["frequency"] == 1.0
             apc = dyr_fields(rec, "active_power_control")
             @test typeof(apc["Freq_Flag"]) == Bool
             @test typeof(apc["bus_control"]) == Int
-            @test typeof(dyr_fields(rec, "reactive_power_control")["branch_id_control"]) ==
-                  String
+            for class in OUTER_CONTROLS
+                @test dyr_fields(rec, class)["branch_id_control"] == "0"
+                @test dyr_fields(rec, class)["Plant_Flag"]
+            end
             @test haskey(apc, "P_lim_inner")  # from REECB1
             @test haskey(apc, "K_pg")  # from REPCA1
         else
@@ -240,6 +239,181 @@ end
     ]
     @test length(governors) == 367
     @test all(g["R_lim"] == (up = 99.0, down = -99.0) for g in governors)
+end
+
+@testset "dyr: every mapped field exists in its schema type" begin
+    for ((_, type), fields) in PFP.DYR_BLOCK_FIELDS, name in fields
+        @test PFP._dyr_property(PFP._dyr_type(type), name) isa Symbol
+    end
+end
+
+@testset "dyr: saturation with one zero value" begin
+    coefficients(Se) = PFP._dyr_saturation_coefficients((1.0, 1.2), Se, "test")
+    # A zero value means no saturation, as in PSS/E
+    @test coefficients((0.0, 0.0)) == coefficients((0.0, 1.0)) == [0.0, 0.0]
+    A, B = coefficients((0.1, 0.4))
+    @test [B * (x - A)^2 / x for x in (1.0, 1.2)] ≈ [0.1, 0.4]
+end
+
+# Values that all differ, so a value in the wrong place cannot pass
+dyr_numbers(n) = [k + 0.5 for k in 1:n]
+dyr_record(id, values) = PFP.assemble_dyr(
+    PFP.parse_dyr_text("101 'GENCLS' 1 3.1 2.0 /\n101 $id $(join(values, " ")) /"),
+)[101]["1"]
+
+@testset "dyr: exciters ESST3A and EXAC1A" begin
+    rec = dyr_record("'ESST3A' 1", dyr_numbers(21))
+    @test dyr_type(rec, "excitation_system_dynamics") == "ESST3A"
+    @test dyr_fields(rec, "excitation_system_dynamics") == Dict{String, Any}(
+        "Tr" => 1.5, "Vi_lim" => (min = 3.5, max = 2.5), "Km" => 4.5, "Tc" => 5.5,
+        "Tb" => 6.5, "Ka" => 7.5, "Ta" => 8.5, "Vr_lim" => (min = 10.5, max = 9.5),
+        "Kg" => 11.5, "Kp" => 12.5, "Ki" => 13.5, "VB_max" => 14.5, "Kc" => 15.5,
+        "Xl" => 16.5, "VG_max" => 17.5, "thetap" => 18.5, "Tm" => 19.5,
+        "Vm_lim" => (min = 21.5, max = 20.5),
+    )
+    rec = dyr_record("'EXAC1A' 1", dyr_numbers(17))
+    @test dyr_type(rec, "excitation_system_dynamics") == "EXAC1A"
+    # The only pair of limits goes to both limiters.
+    @test dyr_fields(rec, "excitation_system_dynamics") == Dict{String, Any}(
+        "Tr" => 1.5, "Tb" => 2.5, "Tc" => 3.5, "Ka" => 4.5, "Ta" => 5.5,
+        "Va_lim" => (min = 7.5, max = 6.5), "Vr_lim" => (min = 7.5, max = 6.5),
+        "Te" => 8.5, "Kf" => 9.5, "Tf" => 10.5, "Kc" => 11.5, "Kd" => 12.5, "Ke" => 13.5,
+        "E_sat" => [14.5, 16.5], "Se" => [15.5, 17.5],
+    )
+end
+
+@testset "dyr: stabilizers PSS2A, PSS2B and PSS2C" begin
+    inputs = [1, 0, 3, 7, 5, 2]
+    common = Dict{String, Any}(
+        "input_code_1" => 1, "remote_bus_control_1" => 0, "input_code_2" => 3,
+        "remote_bus_control_2" => 7, "M_rtf" => 5, "N_rtf" => 2, "Tw1" => 1.5,
+        "Tw2" => 2.5, "T6" => 3.5, "Tw3" => 4.5, "Tw4" => 5.5, "T7" => 6.5,
+        "Ks2" => 7.5,
+        "Ks3" => 8.5, "T8" => 9.5, "T9" => 10.5, "Ks1" => 11.5, "T1" => 12.5,
+        "T2" => 13.5,
+        "T3" => 14.5, "T4" => 15.5,
+    )
+    third_block = Dict{String, Any}(
+        "T10" => 16.5, "T11" => 17.5, "Vs1_lim" => [19.5, 18.5],
+        "Vs2_lim" => [21.5, 20.5],
+        "Vst_lim" => [23.5, 22.5],
+    )
+    for (model, n, others) in (
+        ("PSS2A", 17, Dict{String, Any}("Vst_lim" => [17.5, 16.5])),
+        ("PSS2B", 23, third_block),
+        (
+            "PSS2C",
+            29,
+            merge(
+                third_block,
+                Dict{String, Any}(
+                    "T12" => 24.5, "T13" => 25.5, "PSS_Hysteresis_param" => [27.5, 26.5],
+                    "Xcomp" => 28.5, "Tcomp" => 29.5,
+                ),
+            ),
+        ),
+    )
+        rec = dyr_record("'$model' 1", [inputs; dyr_numbers(n)])
+        @test dyr_type(rec, "power_system_stabilizer_dynamics") == model
+        @test dyr_fields(rec, "power_system_stabilizer_dynamics") == merge(common, others)
+    end
+end
+
+@testset "dyr: user-written models" begin
+    header = "101 'USRMDL' 1 'REGFMB1U' 101 1 6 25 14 17"
+    values = join([0, 1, 0, 1, 1, 0, dyr_numbers(25)...], " ")
+    parsed = PFP.parse_dyr_text("$header $values /")
+    @test only(keys(parsed[101])) == ("REGFMB1U", "1")
+    @test length(parsed[101][("REGFMB1U", "1")]) == 31
+    rec = PFP.assemble_dyr(parsed)[101]["1"]
+    @test rec.kind == :der
+    @test dyr_type(rec, "dynamic_injection") == "REGFMB1"
+    @test dyr_fields(rec, "dynamic_injection") == Dict{String, Any}(
+        "wFlag" => false, "VdrpFlag" => true, "QVFlag" => false, "PQFlag" => true,
+        "FFlag" => true, "ESFlag" => false, "mq" => 1.5, "kpv" => 2.5, "kiv" => 3.5,
+        "mp" => 4.5, "dw_lim" => (min = 6.5, max = 5.5), "kpPLL" => 7.5, "kiPLL" => 8.5,
+        "dwPLL_lim" => (min = 10.5, max = 9.5), "Tp" => 11.5, "H" => 12.5, "D1" => 13.5,
+        "D2" => 14.5, "wD" => 15.5, "ImaxSS" => 16.5, "kf" => 17.5, "kI" => 18.5,
+        "ImaxF" => 19.5, "TPf" => 20.5, "TQf" => 21.5, "TVf" => 22.5, "TIf" => 23.5,
+        "Ke" => 24.5, "VPLLfrz" => 25.5,
+    )
+    @test_throws DataFormatError PFP.parse_dyr_text("$header $values 1.0 /")
+    @test_throws DataFormatError PFP.parse_dyr_text("101 'USRMDL' 1 /")
+    @test_logs (:warn, r"OTHER.*not supported") PFP.assemble_dyr(
+        PFP.parse_dyr_text("101 'USRMDL' 1 'OTHER' 101 1 0 1 0 0 2.5 /"),
+    )
+end
+
+# PFFLAG, VFLAG, QFLAG, PFLAG, PQFLAG and VcmpFlag, then 77 values. Each table has two points.
+function reecd_values(flags)
+    values = dyr_numbers(77)
+    values[34:49] .= 0.0
+    values[54:69] .= 0.0
+    return [flags; values]
+end
+const REECD = "101 'USRMDL' 1 'REECDU1' 102 0 6 77 7 20 "
+const REPCA = "101 'REPCA1' 1 0 0 0 5 1 0 1 $(join(8:34, " ")) /\n"
+reecd_record(flags; plant = "") = PFP.assemble_dyr(
+    PFP.parse_dyr_text("$plant$REECD$(join(reecd_values(flags), " ")) /"),
+)[101]["1"]
+
+@testset "dyr: electrical control REEC_D" begin
+    rec = reecd_record([0, 1, 1, 0, 1, 0])
+    @test dyr_type(rec, "active_power_control") == "ActiveRenewableControllerAD"
+    @test dyr_fields(rec, "active_power_control") == Dict{String, Any}(
+        "Plant_Flag" => false, "P_Flag" => false, "dP_lim" => (min = 25.5, max = 24.5),
+        "P_lim_inner" => (min = 27.5, max = 26.5), "T_pord" => 29.5,
+    )
+    @test dyr_type(rec, "reactive_power_control") == "ReactiveRenewableControllerAD"
+    @test dyr_fields(rec, "reactive_power_control") == Dict{String, Any}(
+        "Plant_Flag" => false, "PF_Flag" => false, "V_Flag" => true, "T_p" => 13.5,
+        "Q_lim_inner" => (min = 15.5, max = 14.5), "V_lim" => (min = 17.5, max = 16.5),
+        "K_qp" => 18.5, "K_qi" => 19.5, "V_ref1" => 22.5,
+    )
+    @test dyr_type(rec, "inner_control") == "RECurrentControlD"
+    @test dyr_fields(rec, "inner_control") == Dict{String, Any}(
+        "Q_Flag" => true, "PQ_Flag" => true, "VC_Flag" => false,
+        "Vdip_lim" => (min = 1.5, max = 2.5), "T_rv" => 3.5,
+        "dbd_pnts" => (dbd1 = 4.5, dbd2 = 5.5), "K_qv" => 6.5,
+        "Iqinj_lim" => (min = 8.5, max = 7.5), "V_ref0" => 9.5, "Iq_frz" => 10.5,
+        "T_hld" => 11.5, "T_hld2" => 12.5, "K_vp" => 20.5, "K_vi" => 21.5, "T_iq" => 23.5,
+        "I_max" => 28.5, "VDL_q" => [(x = 30.5, y = 31.5), (x = 32.5, y = 33.5)],
+        "VDL_p" => [(x = 50.5, y = 51.5), (x = 52.5, y = 53.5)], "R_c" => 70.5,
+        "X_c" => 71.5, "T_r1" => 72.5, "K_c" => 73.5, "Ke" => 74.5,
+        "V_blk_lim" => (min = 75.5, max = 76.5), "T_blk" => 77.5,
+    )
+    # The control of the reactive power has no effect without the voltage control after it.
+    rec = reecd_record([0, 1, 0, 0, 1, 0])
+    @test !dyr_fields(rec, "reactive_power_control")["V_Flag"]
+    @test_throws DataFormatError reecd_record([0, 2, 0, 0, 1, 0])
+
+    rec = reecd_record([0, 1, 1, 0, 1, 0]; plant = REPCA)
+    for class in OUTER_CONTROLS
+        @test endswith(dyr_type(rec, class), "AD")
+        @test dyr_fields(rec, class)["Plant_Flag"]
+        @test dyr_fields(rec, class)["branch_id_control"] == "5"
+    end
+    @test dyr_fields(rec, "active_power_control")["K_pg"] == 23.0
+    @test dyr_fields(rec, "active_power_control")["T_pord"] == 29.5
+end
+
+@testset "dyr: electrical control REEC_B without a plant control" begin
+    reecb = "101 'REECB1' 1 0 0 0 0 1 $(join(6:30, " ")) /\n"
+    record(text) = PFP.assemble_dyr(PFP.parse_dyr_text(text))[101]["1"]
+    rec = record(reecb)
+    for class in OUTER_CONTROLS
+        @test endswith(dyr_type(rec, class), "AB")
+        @test !dyr_fields(rec, class)["Plant_Flag"]
+        @test isempty(
+            intersect(keys(dyr_fields(rec, class)), PFP.DYR_PLANT_FIELDS[class]),
+        )
+    end
+    @test dyr_fields(record(reecb * REPCA), "active_power_control")["Plant_Flag"]
+    # A plant control needs an electrical control, and only one.
+    @test_throws r"lacks fields" record(REPCA)
+    @test_throws r"has both" record(
+        "$reecb$REECD$(join(reecd_values([0, 0, 0, 0, 1, 0]), " ")) /",
+    )
 end
 
 @testset "dyr: 2000 bus" begin
