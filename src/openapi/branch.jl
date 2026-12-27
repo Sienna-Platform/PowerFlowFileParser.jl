@@ -416,6 +416,7 @@ function make_switch_from_zero_impedance_branch!(
     set_value!(component, :discrete_branch_type, "SWITCH")
     set_value!(component, :branch_status, status)
     add_component!(sys, component)
+    set_component_ext!(sys, component, get(d, "ext", Dict{String, Any}()))
     _record_branch_flows!(rec, "DiscreteControlledACBranch", component_id, name, d)
     return
 end
