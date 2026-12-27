@@ -560,3 +560,62 @@ end
     @test isnothing(PFP.get_value(shunt, :admittance_setting))
     @test PFP.get_value(shunt, :number_engaged) == [3, 0]
 end
+
+_loss_data(curve) = curve.value_curve.value.function_data.value
+
+@testset "TwoTerminalVSCLine: the constant converter loss is ALOSS in MW, BLOSS a ratio" begin
+    file = joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line.raw")
+    # baseMVA other than 100, ALOSS = 1000 kW and, on the second run, MINLOSS = 2000 kW.
+    base = replace(read_fixture(file), r"(?m)^0,  100\.00," => "0,  250.00,")
+    floored = replace(base, "1.5000,  0.00," => "1.5000,  2000.00,")
+    for (raw, logs) in ((base, ()), (floored, ((:warn, r"VSCLINE1.*MINLOSS floor"),)))
+        pm = mktempdir() do dir
+            path = joinpath(dir, "vsc_line.raw")
+            write(path, raw)
+            return @test_logs(logs..., match_mode = :any, PFP.PowerModelsData(path))
+        end
+        @test pm.data["baseMVA"] == 250.0
+        vsc = only(
+            PFP.get_components(PFP.build_openapi_system(pm), "TwoTerminalVSCLine"),
+        )
+        for side in (:converter_loss_from, :converter_loss_to)
+            loss = _loss_data(PFP.get_value(vsc, side))
+            @test loss.constant_term ≈ 1.0
+            # kW per DC ampere on 150 kV is MW of loss per MW of DC power.
+            @test loss.proportional_term ≈ 1.5 / 150.0
+        end
+    end
+end
+
+@testset "TwoTerminalGenericHVDCLine: the constant loss of a MATPOWER dcline is in MW" begin
+    text = """
+    function mpc = dc_loss
+    mpc.version = '2';
+    mpc.baseMVA = 250;
+    mpc.bus = [
+    1 3 0 0 0 0 1 1.0 0 230 1 1.1 0.9;
+    2 2 0 0 0 0 1 1.0 0 230 1 1.1 0.9;
+    ];
+    mpc.gen = [
+    1 10 0 50 -50 1.0 250 1 100 0;
+    2 10 0 50 -50 1.0 250 1 100 0;
+    ];
+    mpc.branch = [
+    1 2 0.01 0.1 0 100 100 100 0 0 1 -30 30;
+    ];
+    mpc.dcline = [
+    1 2 1 10 9 0 0 1 1 1 20 -10 10 -10 10 2.0 0.05;
+    ];
+    """
+    pm = mktempdir() do dir
+        path = joinpath(dir, "dc_loss.m")
+        write(path, text)
+        return PFP.PowerModelsData(path)
+    end
+    line = only(
+        PFP.get_components(PFP.build_openapi_system(pm), "TwoTerminalGenericHVDCLine"),
+    )
+    loss = _loss_data(PFP.get_value(line, :loss))
+    @test loss.constant_term ≈ 2.0
+    @test loss.proportional_term ≈ 0.05
+end

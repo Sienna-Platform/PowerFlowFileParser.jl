@@ -1258,6 +1258,13 @@ function correct_current_limits!(data::Dict{String, <:Any})
     return modified
 end
 
+function _turn_metered_end!(ext::Dict)
+    if haskey(ext, "metered_end")
+        ext["metered_end"] = Dict("from" => "to", "to" => "from")[ext["metered_end"]]
+    end
+    return
+end
+
 "checks that all parallel branches have the same orientation"
 function correct_branch_directions!(data::Dict{String, <:Any})
     if ismultinetwork(data)
@@ -1267,7 +1274,10 @@ function correct_branch_directions!(data::Dict{String, <:Any})
     modified = Set{Int}()
 
     orientations = Set()
-    for (i, branch) in data["branch"]
+    # Transformers come first, so a line turns and not the transformer beside it: a turned
+    # transformer also needs a new flow band and a mirrored impedance correction table.
+    branches = sort!(collect(data["branch"]); by = x -> !get(x[2], "transformer", false))
+    for (i, branch) in branches
         orientation = (branch["f_bus"], branch["t_bus"])
         orientation_rev = (branch["t_bus"], branch["f_bus"])
 
@@ -1288,6 +1298,7 @@ function correct_branch_directions!(data::Dict{String, <:Any})
             branch["shift"] = -branch_orginal["shift"]
             branch["angmin"] = -branch_orginal["angmax"]
             branch["angmax"] = -branch_orginal["angmin"]
+            _turn_metered_end!(get(branch, "ext", Dict{String, Any}()))
             for (from_key, to_key) in (("pf", "pt"), ("qf", "qt"))
                 delete!(branch, from_key)
                 delete!(branch, to_key)

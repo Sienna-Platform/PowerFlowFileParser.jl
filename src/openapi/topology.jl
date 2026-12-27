@@ -443,6 +443,7 @@ function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs.
     _get_zone_name = get(kwargs, :loadzone_name_formatter, string)
 
     voltage_setpoints = _bus_voltage_setpoints(data)
+    file_voltage_buses = Int[]
 
     for (bus_key, d) in bus_data
         name = strip(_get_bus_name(d))
@@ -466,6 +467,9 @@ function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs.
         set_value!(bus, :base_voltage, d["base_kv"], "kV")
         if haskey(voltage_setpoints, number)
             set_value!(bus, :voltage_setpoint, voltage_setpoints[number], "pu")
+        elseif Int(d["bus_type"]) in (PM_BUS_TYPE_PV, PM_BUS_TYPE_REF)
+            set_value!(bus, :voltage_setpoint, d["vm"], "pu")
+            push!(file_voltage_buses, number)
         else
             set_value!(bus, :voltage_setpoint, nothing, "pu")
         end
@@ -480,6 +484,11 @@ function read_bus!(sys::OpenAPISystem, rec::RecordedOutputs, data::Dict; kwargs.
         end
         add_component!(sys, bus)
         set_component_ext!(sys, bus, get(d, "ext", Dict{String, Any}()))
+    end
+    if !isempty(file_voltage_buses)
+        @info "$(length(file_voltage_buses)) PV or REF buses have no voltage target from a \
+               device and take the bus voltage (VM) of the file. First buses: \
+               $(join(first(file_voltage_buses, 10), ", "))"
     end
     return
 end

@@ -133,7 +133,7 @@ end
     @test xf["rate_a"] ≈ 0.4  # RATE1-1 = 40 MVA on the 100 MVA base
 
     dc = only(values(pm["dcline"]))
-    @test dc["ext"] == Dict{String, Any}("NDR" => 4, "NDI" => 6)
+    @test dc["ext"] == Dict{String, Any}("NDR" => 4, "NDI" => 6, "metered_end" => "to")
     @test !occursin("\"", dc["source_id"][end])
 
     vsc = only(values(pm["vscline"]))

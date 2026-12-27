@@ -362,6 +362,7 @@ function make_line!(
     set_value!(line, :x, d["br_x"], "pu")
     set_value!(line, :base_power, sys_mbase, "MVA")
     set_value!(line, :b, (from = d["b_fr"], to = d["b_to"]), "pu")
+    set_value!(line, :g, (from = d["g_fr"], to = d["g_to"]), "pu")
     set_value!(line, :rating, _get_rating(name, d, "rate_a") * sys_mbase, "MVA")
     set_optional_value!(line, :rating_b,
         _natural_value(_get_rating(name, d, "rate_b"), sys_mbase), "MVA")
@@ -416,6 +417,7 @@ function make_switch_from_zero_impedance_branch!(
     set_value!(component, :discrete_branch_type, "SWITCH")
     set_value!(component, :branch_status, status)
     add_component!(sys, component)
+    set_component_ext!(sys, component, get(d, "ext", Dict{String, Any}()))
     _record_branch_flows!(rec, "DiscreteControlledACBranch", component_id, name, d)
     return
 end

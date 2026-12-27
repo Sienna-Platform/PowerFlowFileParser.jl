@@ -405,7 +405,8 @@ end
             @test !PFP._gen_regulates_voltage(PFP._bus_types(pm.data), gen)
             @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
             sys = PFP.build_openapi_system(pm)
-            @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+            @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) ==
+                  pm.data["bus"][110]["vm"]
             @test _component_value(
                 sys, "ThermalStandard", "generator-110-1", :reactive_power_setpoint,
             ) ≈ 2708.623
@@ -801,7 +802,7 @@ end
     @test PFP._bus_voltage_setpoints(pm.data) == Dict(101 => 1.0, 108 => 1.0)
     sys = @test_logs min_level = Logging.Warn PFP.build_openapi_system(pm)
     @test PFP.get_value(_acbus(sys, 101), :voltage_setpoint) == 1.0
-    @test isnothing(PFP.get_value(_acbus(sys, 110), :voltage_setpoint))
+    @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == pm.data["bus"][110]["vm"]
 end
 
 @testset "bus types are the file's" begin
@@ -822,7 +823,7 @@ end
     @test PFP.get_value(_acbus(sys, 102), :bustype) == "PV"
     @test PFP.get_value(_acbus(sys, 102), :voltage_setpoint) == 1.0
     @test PFP.get_value(_acbus(sys, 111), :bustype) == "PV"
-    @test isnothing(PFP.get_value(_acbus(sys, 111), :voltage_setpoint))
+    @test PFP.get_value(_acbus(sys, 111), :voltage_setpoint) == pm.data["bus"][111]["vm"]
     @test PFP.get_value(_acbus(sys, 110), :bustype) == "SLACK"
     @test PFP.get_value(_acbus(sys, 110), :voltage_setpoint) == 1.0
 end

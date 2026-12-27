@@ -90,8 +90,9 @@ It then writes no reactive power setpoint.
 Its voltage setpoint lands on the bus it regulates.
 Its reactive power limits are recorded as written and play no part in this rule; the power
 flow decides whether to enforce them.
-A PV or REF bus can end with no `voltage_setpoint` when no device regulates it, for example
-when its machines are out of service, have `WMOD` 2 or 3, or regulate another bus.
+A PV or REF bus that no device regulates takes the bus voltage (`VM`) of the file as its
+`voltage_setpoint`, for example when its machines are out of service, have `WMOD` 2 or 3, or
+regulate another bus. The parser logs one message with these buses.
 An in-service machine at a bus of type 3 has no active power setpoint.
 A machine at an area-slack bus and the renewables made from `DGEN` load records keep theirs.
 Bus types are the file's codes, except that an area-slack bus is typed SLACK.

@@ -168,6 +168,14 @@ function _import_remaining_keys!(comp_dest::Dict, comp_src::Dict; exclude = [])
     end
 end
 
+# MET: 1 or less is bus I, 2 or more is bus J.
+function _metered_end(met::Real)
+    if met >= 2
+        return "to"
+    end
+    return "from"
+end
+
 """
     _psse2pm_branch!(pm_data, pti_data)
 
@@ -187,7 +195,8 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 sub_data = Dict{String, Any}()
                 # a negative terminal bus number marks the metered end; the bus is its magnitude
                 from_bus_number = abs(pop!(branch, "I"))
-                to_bus_number = abs(pop!(branch, "J"))
+                raw_to_bus_number = pop!(branch, "J")
+                to_bus_number = abs(raw_to_bus_number)
                 ckt = branch["CKT"]
                 sub_data["f_bus"] =
                     _nb_target(
@@ -229,6 +238,12 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 sub_data["ext"] = Dict{String, Any}(
                     "LEN" => pop!(branch, "LEN"),
                 )
+                # v30 has no MET field: a negative J marks bus J as the metered end.
+                if raw_to_bus_number < 0
+                    sub_data["ext"]["metered_end"] = "to"
+                else
+                    sub_data["ext"]["metered_end"] = _metered_end(get(branch, "MET", 1))
+                end
                 # Records from v34 on carry a NAME; it is kept verbatim, like a transformer's.
                 if haskey(branch, "NAME")
                     sub_data["ext"]["psse_name"] = pop!(branch, "NAME")
@@ -1397,6 +1412,12 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "MAG2" => transformer["MAG2"],
                 )
                 _import_transformer_psse_metadata!(sub_data["ext"], transformer)
+                # NMETR names the end that is NOT metered.
+                if get(transformer, "NMETR", 2) == 1
+                    sub_data["ext"]["metered_end"] = "to"
+                else
+                    sub_data["ext"]["metered_end"] = "from"
+                end
 
                 if pm_data["source_version"] ∈ PSSE_LEGACY_RATING_VERSIONS
                     sub_data["rate_a"] = pop!(transformer, "RATA1")
@@ -2195,6 +2216,12 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             else
                 error("Unsupported PSS(R)E source version: $(pm_data["source_version"])")
             end
+            # f_bus is the rectifier. METER defaults to the inverter.
+            if uppercase(strip(dcline["METER"], ['"', '\'', ' '])) == "R"
+                sub_data["ext"]["metered_end"] = "from"
+            else
+                sub_data["ext"]["metered_end"] = "to"
+            end
 
             sub_data["source_id"] = [
                 "two-terminal dc",
@@ -2281,18 +2308,27 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             sub_data["ac_setpoint_from"] = from_bus["ACSET"]
             sub_data["ac_setpoint_to"] = to_bus["ACSET"]
 
-            # ALOSS and MINLOSS are constant losses in kW: /1000 -> MW, /baseMVA -> p.u.
+            # ALOSS is the constant loss in kW: /1000 -> MW, /baseMVA -> p.u. MINLOSS is a
+            # floor of the total loss, max(ALOSS + BLOSS * I, MINLOSS), and is not modelled.
             # BLOSS is kW per DC ampere, so its p.u. slope is per p.u. current, not per
             # p.u. power: P_loss[MW] = BLOSS * I_A / 1000 with
             # I_A = I_pu * 1000 * baseMVA / base_kV, giving P_loss[p.u.] = (BLOSS / base_kV) * I_pu.
             sub_data["converter_loss_from"] = LinearCurve(
                 from_bus["BLOSS"] / base_voltage,
-                (from_bus["ALOSS"] + from_bus["MINLOSS"]) / (1000.0 * baseMVA),
+                from_bus["ALOSS"] / (1000.0 * baseMVA),
             )
             sub_data["converter_loss_to"] = LinearCurve(
                 to_bus["BLOSS"] / base_voltage,
-                (to_bus["ALOSS"] + to_bus["MINLOSS"]) / (1000.0 * baseMVA),
+                to_bus["ALOSS"] / (1000.0 * baseMVA),
             )
+
+            if from_bus["MINLOSS"] > from_bus["ALOSS"] ||
+               to_bus["MINLOSS"] > to_bus["ALOSS"]
+                @warn "VSC line $(sub_data["name"]): the MINLOSS floor is not modelled. \
+                       From converter: MINLOSS = $(from_bus["MINLOSS"]) kW, ALOSS = \
+                       $(from_bus["ALOSS"]) kW. To converter: MINLOSS = \
+                       $(to_bus["MINLOSS"]) kW, ALOSS = $(to_bus["ALOSS"]) kW."
+            end
 
             sub_data["pf"] = 0.0
             sub_data["pt"] = 0.0
@@ -2502,6 +2538,10 @@ function _build_switch_breaker_sub_data(
     sub_data["qsw"] = sub_data["reactive_power_flow"]
     sub_data["discrete_branch_type"] = discrete_device_type
     sub_data["ext"] = Dict{String, Any}()
+    # Substation switching devices have no MET field.
+    if haskey(dict_object, "MET")
+        sub_data["ext"]["metered_end"] = _metered_end(dict_object["MET"])
+    end
 
     if haskey(dict_object, "STAT")
         sub_data["state"] = pop!(dict_object, "STAT")
