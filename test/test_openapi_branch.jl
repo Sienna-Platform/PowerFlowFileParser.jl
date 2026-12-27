@@ -89,8 +89,9 @@ end
 @testset "A line turns to agree with a parallel transformer, never the transformer" begin
     branch(f, t, transformer) = Dict{String, Any}(
         "index" => 0, "f_bus" => f, "t_bus" => t, "transformer" => transformer,
-        "br_r" => 0.0, "br_x" => 0.1, "g_fr" => 0.0, "g_to" => 0.0, "b_fr" => 0.02,
-        "b_to" => 0.03, "tap" => 1.0, "shift" => transformer ? 0.5 : 0.0,
+        "br_r" => 0.0, "br_x" => 0.1, "g_fr" => 0.01, "g_to" => 0.04, "b_fr" => 0.02,
+        "b_to" => 0.03, "base_voltage_from" => 230.0, "base_voltage_to" => 115.0,
+        "tap" => 1.0, "shift" => transformer ? 0.5 : 0.0,
         "angmin" => -1.0,
         "angmax" => 1.0,
     )
@@ -104,6 +105,8 @@ end
         t, l = data["branch"][transformer], data["branch"][line]
         @test (t["f_bus"], t["t_bus"], t["shift"]) == (2, 1, 0.5)
         @test (l["f_bus"], l["t_bus"], l["b_fr"], l["b_to"]) == (2, 1, 0.03, 0.02)
+        @test (l["g_fr"], l["g_to"]) == (0.04, 0.01)
+        @test (l["base_voltage_from"], l["base_voltage_to"]) == (115.0, 230.0)
     end
 end
 

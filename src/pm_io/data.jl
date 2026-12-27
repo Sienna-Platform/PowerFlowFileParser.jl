@@ -1320,7 +1320,8 @@ function correct_branch_directions!(data::Dict{String, <:Any})
                     )
                 end
             end
-            for (from_key, to_key) in (("pf", "pt"), ("qf", "qt"))
+            for (from_key, to_key) in (
+                ("pf", "pt"), ("qf", "qt"), ("base_voltage_from", "base_voltage_to"))
                 delete!(branch, from_key)
                 delete!(branch, to_key)
                 if haskey(branch_orginal, to_key)
