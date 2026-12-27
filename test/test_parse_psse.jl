@@ -103,6 +103,176 @@ end
     @test blocked_dcline["r"] == 5.0
 end
 
+@testset "PSS/E metered ends" begin
+    function replace_field(raw, prefix, index, value)
+        lines = split(raw, '\n')
+        matches = findall(line -> startswith(line, prefix), lines)
+        @test length(matches) == 1
+        line = only(matches)
+        fields = split(lines[line], ','; keepempty = true)
+        fields[index] = value
+        lines[line] = join(fields, ',')
+        return join(lines, '\n')
+    end
+    parse_raw(raw; kwargs...) = parse_file(IOBuffer(raw); filetype = "raw", kwargs...)
+    find_branch(pm, kind, i, j) = only(
+        (key, b) for (key, b) in pm["branch"] if
+        b["source_id"][1:3] == [kind, i, j]
+    )
+    function check_openapi_ext(pm, section, key, expected)
+        sys = PFP.build_openapi_system(PowerModelsData(pm))
+        id = PFP.get_source_id(PFP.get_registry(sys), section, key)
+        @test PFP.get_ext(sys, id)["metered_end"] == expected
+        mktempdir() do dir
+            doc = JSON.parsefile(PFP.to_json(sys, joinpath(dir, "case.json")))
+            @test doc["ext"][string(id)]["metered_end"] == expected
+        end
+    end
+
+    raw33 = read_fixture(FOURTEEN_BUS_FIXTURE)
+    branch_prefix = "   102,   105,'1 '"
+    for (met, expected) in
+        (("0", "from"), ("1", "from"), ("2", "to"), ("3", "to"), ("", "from"))
+        raw = replace_field(raw33, branch_prefix, 15, met)
+        pm = parse_raw(raw)
+        key, branch = find_branch(pm, "branch", 102, 105)
+        @test branch["ext"]["metered_end"] == expected
+        if met == "2"
+            check_openapi_ext(pm, "branch", key, expected)
+        end
+    end
+
+    raw30 = read_fixture(joinpath(@__DIR__, "fixtures", "v30_bus_shunt.raw"))
+    for (j, expected) in (("112", "from"), ("-112", "to"))
+        raw = replace_field(raw30, "111, 112,3 ", 2, j)
+        pm = parse_raw(raw)
+        _, branch = find_branch(pm, "branch", 111, 112)
+        @test (branch["f_bus"], branch["t_bus"]) == (111, 112)
+        @test branch["ext"]["metered_end"] == expected
+    end
+
+    transformer_prefix = "   109,   104,     0,'1 '"
+    for (nmetr, expected, stored) in (("1", "to", 1), ("2", "from", 2), ("", "from", 2))
+        raw = replace_field(raw33, transformer_prefix, 10, nmetr)
+        pm = parse_raw(raw)
+        key, transformer = find_branch(pm, "transformer", 109, 104)
+        @test transformer["ext"]["NMETR"] == stored
+        @test transformer["ext"]["metered_end"] == expected
+        if nmetr == "1"
+            check_openapi_ext(pm, "branch", key, expected)
+        end
+    end
+    @test_throws DataFormatError parse_raw(
+        replace_field(raw33, transformer_prefix, 10, "3"),
+    )
+
+    transformer30_prefix = "112,113,     0,'G1'"
+    for nmetr in ("1", "2")
+        raw = replace_field(raw30, transformer30_prefix, 10, nmetr)
+        lines = split(raw, '\n')
+        first_line = only(findall(line -> startswith(line, transformer30_prefix), lines))
+        record = join(lines[first_line:(first_line + 3)], '\n')
+        fields = split(lines[first_line], ','; keepempty = true)
+        fields[1:4] = ["113", "112", "0", "'G2'"]
+        parallel = join([join(fields, ','); lines[(first_line + 1):(first_line + 3)]], '\n')
+        raw = replace(raw, record => record * "\n" * parallel)
+        original = parse_raw(raw; validate = false)
+        corrected = parse_raw(raw)
+        reversed = 0
+        for (i, j) in ((112, 113), (113, 112))
+            _, before = find_branch(original, "transformer", i, j)
+            _, after = find_branch(corrected, "transformer", i, j)
+            if before["f_bus"] != after["f_bus"]
+                reversed += 1
+                @test after["ext"]["NMETR"] == 3 - before["ext"]["NMETR"]
+            else
+                @test after["ext"]["NMETR"] == before["ext"]["NMETR"]
+            end
+            nonmetered_bus(branch) =
+                if branch["ext"]["NMETR"] == 1
+                    branch["f_bus"]
+                else
+                    branch["t_bus"]
+                end
+            metered_bus(branch) =
+                if branch["ext"]["metered_end"] == "from"
+                    branch["f_bus"]
+                else
+                    branch["t_bus"]
+                end
+            @test nonmetered_bus(after) == nonmetered_bus(before)
+            @test metered_bus(after) == metered_bus(before)
+            @test metered_bus(after) != nonmetered_bus(after)
+        end
+        @test reversed >= 1
+    end
+
+    three_winding_prefix = "   109,   104,   107,'1 '"
+    for (nmetr, nonmetered_winding) in (("1", 1), ("2", 2), ("3", 3))
+        pm = parse_raw(replace_field(raw33, three_winding_prefix, 10, nmetr))
+        transformer = only(
+            t for t in values(pm["3w_transformer"]) if
+            t["source_id"][2:4] == [109, 104, 107]
+        )
+        @test transformer["ext"]["NMETR"] == nonmetered_winding
+        @test !haskey(transformer["ext"], "metered_end")
+        for (winding, name) in enumerate(("primary", "secondary", "tertiary"))
+            @test transformer["ext"]["metered_end_$name"] ==
+                  (winding == nonmetered_winding ? "to" : "from")
+        end
+    end
+    @test_throws DataFormatError parse_raw(
+        replace_field(raw33, three_winding_prefix, 10, "4"),
+    )
+
+    raw35 =
+        read_fixture(joinpath(@__DIR__, "fixtures", "synthetic_v35_two_terminal_dc.raw"))
+    dc_prefix = "\"DCTEST1     \""
+    for (meter, expected) in (("'R'", "from"), ("'I'", "to"), ("", "to"), ("' r '", "from"))
+        pm = parse_raw(replace_field(raw35, dc_prefix, 9, meter))
+        key, dc = only(pm["dcline"])
+        @test (dc["f_bus"], dc["t_bus"]) == (1, 2)
+        @test dc["ext"]["metered_end"] == expected
+        if meter == ""
+            check_openapi_ext(pm, "dcline", key, expected)
+        end
+    end
+    @test_throws DataFormatError parse_raw(replace_field(raw35, dc_prefix, 9, "'X'"))
+
+    branch35_prefix = "     1,     2,'1 '"
+    for (met, expected) in (("1", "from"), ("2", "to"), ("", "from"))
+        pm = parse_raw(replace_field(raw35, branch35_prefix, 25, met))
+        _, branch = find_branch(pm, "branch", 1, 2)
+        @test branch["ext"]["metered_end"] == expected
+    end
+
+    line = only(filter(l -> startswith(l, branch35_prefix), split(raw35, '\n')))
+    fields = split(line, ','; keepempty = true)
+    fields[1:3] = ["2", "1", "'2 '"]
+    fields[25] = "2"
+    parallel = join(fields, ',')
+    parallel_raw = replace(raw35, line => line * "\n" * parallel)
+    original = parse_raw(parallel_raw; validate = false)
+    pm = parse_raw(parallel_raw)
+    reversed = 0
+    for branch in values(pm["branch"])
+        source = branch["source_id"]
+        if source[1:3] in (["branch", 1, 2], ["branch", 2, 1])
+            _, before = find_branch(original, source[1], source[2], source[3])
+            if before["f_bus"] != branch["f_bus"]
+                reversed += 1
+            end
+            metered_bus = if branch["ext"]["metered_end"] == "from"
+                branch["f_bus"]
+            else
+                branch["t_bus"]
+            end
+            @test metered_bus == 1
+        end
+    end
+    @test reversed == 1
+end
+
 @testset "PSSE VSC line resistance stays in ohms" begin
     file = joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line.raw")
     raw = replace(

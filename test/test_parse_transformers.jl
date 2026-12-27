@@ -345,6 +345,13 @@ end
         if has_zcod
             @test ext["ZCOD"] == record["ZCOD"]
         end
+        if first(x["source_id"]) == "transformer3w"
+            @test !haskey(ext, "metered_end")
+            for (winding, name) in enumerate(("primary", "secondary", "tertiary"))
+                @test ext["metered_end_$name"] ==
+                      (winding == record["NMETR"] ? "to" : "from")
+            end
+        end
     end
     if has_zcod
         # Some record sets a non-default ZCOD, so a dropped field would show.

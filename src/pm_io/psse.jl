@@ -152,6 +152,37 @@ function _import_transformer_psse_metadata!(ext::Dict{String, Any}, transformer:
     return
 end
 
+function _import_three_winding_metered_ends!(
+    ext::Dict{String, Any},
+    transformer::Dict,
+    identity::Tuple,
+)
+    nmetr = transformer["NMETR"]
+    if nmetr in (1, 2, 3)
+        for (winding, name) in enumerate(("primary", "secondary", "tertiary"))
+            ext["metered_end_$name"] = winding == nmetr ? "to" : "from"
+        end
+        return
+    end
+    throw(
+        DataFormatError(
+            "Three-winding transformer $(_transformer_identity_label(identity)) " *
+            "circuit '$(identity[4])' has NMETR=$nmetr; expected 1, 2, or 3",
+        ),
+    )
+end
+
+# MET: 1 or less is the from bus, 2 or more is the to bus.
+function _metered_end(met::Real)
+    if met <= 1
+        return "from"
+    end
+    return "to"
+end
+
+# A blank field of a switch record stays text. The default is the from bus.
+_metered_end(::AbstractString) = "from"
+
 "Imports remaining keys from a source component into detestation component, excluding keys in `exclude`"
 function _import_remaining_keys!(comp_dest::Dict, comp_src::Dict; exclude = [])
     for (k, v) in comp_src
@@ -167,17 +198,6 @@ function _import_remaining_keys!(comp_dest::Dict, comp_src::Dict; exclude = [])
         end
     end
 end
-
-# MET: 1 or less is bus I, 2 or more is bus J.
-function _metered_end(met::Real)
-    if met >= 2
-        return "to"
-    end
-    return "from"
-end
-
-# A blank field of a switch record stays text. The default is bus I.
-_metered_end(::AbstractString) = "from"
 
 """
     _psse2pm_branch!(pm_data, pti_data)
@@ -196,10 +216,9 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             end
             if first(branch["CKT"]) != '@' && first(branch["CKT"]) != '*'
                 sub_data = Dict{String, Any}()
-                # a negative terminal bus number marks the metered end; the bus is its magnitude
                 from_bus_number = abs(pop!(branch, "I"))
-                raw_to_bus_number = pop!(branch, "J")
-                to_bus_number = abs(raw_to_bus_number)
+                signed_to_bus_number = pop!(branch, "J")
+                to_bus_number = abs(signed_to_bus_number)
                 ckt = branch["CKT"]
                 sub_data["f_bus"] =
                     _nb_target(
@@ -241,11 +260,15 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 sub_data["ext"] = Dict{String, Any}(
                     "LEN" => pop!(branch, "LEN"),
                 )
-                # v30 has no MET field: a negative J marks bus J as the metered end.
-                if raw_to_bus_number < 0
-                    sub_data["ext"]["metered_end"] = "to"
+                if haskey(branch, "MET")
+                    sub_data["ext"]["metered_end"] = _metered_end(branch["MET"])
                 else
-                    sub_data["ext"]["metered_end"] = _metered_end(get(branch, "MET", 1))
+                    sub_data["ext"]["metered_end"] =
+                        if signed_to_bus_number < 0
+                            "to"
+                        else
+                            "from"
+                        end
                 end
                 # Records from v34 on carry a NAME; it is kept verbatim, like a transformer's.
                 if haskey(branch, "NAME")
@@ -1415,11 +1438,17 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "MAG2" => transformer["MAG2"],
                 )
                 _import_transformer_psse_metadata!(sub_data["ext"], transformer)
-                # NMETR names the end that is NOT metered.
-                if get(transformer, "NMETR", 2) == 1
+                nmetr = transformer["NMETR"]
+                if nmetr == 1
                     sub_data["ext"]["metered_end"] = "to"
-                else
+                elseif nmetr == 2
                     sub_data["ext"]["metered_end"] = "from"
+                else
+                    throw(
+                        DataFormatError(
+                            "Transformer $(_transformer_identity_label(identity)) circuit '$(identity[4])' has NMETR=$nmetr; expected 1 or 2",
+                        ),
+                    )
                 end
 
                 if pm_data["source_version"] ∈ PSSE_LEGACY_RATING_VERSIONS
@@ -1887,6 +1916,7 @@ function _psse2pm_transformer!(pm_data::Dict, pti_data::Dict, import_all::Bool, 
                     "NOMV3" => transformer["NOMV3"],
                 )
                 _import_transformer_psse_metadata!(sub_data["ext"], transformer)
+                _import_three_winding_metered_ends!(sub_data["ext"], transformer, identity)
 
                 for prefix in TRANSFORMER3W_PARAMETER_NAMES
                     for i in 1:length(WINDING_NAMES)
@@ -2219,11 +2249,17 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             else
                 error("Unsupported PSS(R)E source version: $(pm_data["source_version"])")
             end
-            # f_bus is the rectifier. METER defaults to the inverter.
-            if uppercase(strip(dcline["METER"], ['"', '\'', ' '])) == "R"
+            meter = uppercase(strip(dcline["METER"]))
+            if meter == "R"
                 sub_data["ext"]["metered_end"] = "from"
-            else
+            elseif meter == "I"
                 sub_data["ext"]["metered_end"] = "to"
+            else
+                throw(
+                    DataFormatError(
+                        "Two-terminal DC line $(sub_data["name"]) has METER=$(repr(dcline["METER"])); expected R or I",
+                    ),
+                )
             end
 
             sub_data["source_id"] = [

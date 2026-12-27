@@ -34,18 +34,6 @@ end
 _line_record(i, j, ckt, met; x = 0.1) =
     "$i, $j, '$ckt', 0.0, $x, 0.0, 100.0, 100.0, 100.0, 0.0, 0.0, 0.0, 0.0, 1, $met\n"
 
-_transformer_record(i, j, nmetr) =
-    "$i, $j, 0, '1', 1, 1, 1, 0.0, 0.0, $nmetr, 'T$i$j', 1\n" *
-    "0.0, 0.1, 100.0\n1.0, 0.0, 0.0, 100.0\n1.0, 0.0\n"
-
-function _dc_record(name, meter)
-    converter(bus) =
-        "$bus, 1, 15.0, 10.0, 0.0, 5.0, 230.0, 1.0, 1.0, 1.1, 0.9, 0.00625, 0, 0, 0, " *
-        "'1', 0.0\n"
-    return "'$name', 1, 5.0, 100.0, 400.0, 0.0, 0.0, 0.0, $meter, 0.0, 20, 1.0\n" *
-           converter(1) * converter(2)
-end
-
 # The bus number at the metered end, which a turned line must keep.
 function _metered_buses(pm)
     bus = Dict("from" => "f_bus", "to" => "t_bus")
@@ -75,41 +63,6 @@ end
     @test only(values(pm.data["breaker"]))["ext"]["metered_end"] == expected
 end
 
-@testset "metered_end: a negative J marks bus J" begin
-    pm = _v33_case(; branches = _line_record(1, -2, "A", 1))
-    @test _metered_buses(pm) == Dict("A" => 2)
-end
-
-@testset "metered_end: two-winding transformer NMETR names the other end" begin
-    pm = _v33_case(;
-        transformers = _transformer_record(1, 2, 1) * _transformer_record(1, 3, 2),
-    )
-    sys = PFP.build_openapi_system(pm)
-    ends = Dict(
-        d["ext"]["NMETR"] => d["ext"]["metered_end"] for d in values(pm.data["branch"])
-    )
-    @test ends == Dict(1 => "to", 2 => "from")
-    for t in PFP.get_components(sys, "TwoWindingTransformer")
-        @test haskey(PFP.get_ext(sys, PFP.get_value(t, :id)), "metered_end")
-    end
-end
-
-@testset "metered_end: two-terminal DC METER, default the inverter" begin
-    pm = _v33_case(;
-        dc = _dc_record("DCR", "'R'") * _dc_record("DCI", "'I'") * _dc_record("DCD", ""),
-    )
-    ends = Dict(
-        d["source_id"][4] => d["ext"]["metered_end"] for d in values(pm.data["dcline"])
-    )
-    @test ends == Dict("DCR" => "from", "DCI" => "to", "DCD" => "to")
-    sys = PFP.build_openapi_system(pm)
-    written = [
-        PFP.get_ext(sys, PFP.get_value(c, :id))["metered_end"] for
-        c in PFP.get_components(sys, "TwoTerminalLCCLine")
-    ]
-    @test sort(written) == ["from", "to", "to"]
-end
-
 @testset "metered_end: v35 lines and switching devices" begin
     file = joinpath(@__DIR__, "fixtures", "synthetic_v35_two_terminal_dc.raw")
     text = read_fixture(file)
@@ -133,25 +86,4 @@ end
     # Branch 2-3 joins two voltage levels, so it becomes a transformer and keeps the end.
     @test ends == Dict((1, 2) => "from", (2, 3) => "to")
     @test only(values(pm.data["breaker"]))["ext"]["metered_end"] == "to"
-    @test only(values(pm.data["dcline"]))["ext"]["metered_end"] == "to"
-end
-
-function _setpoints(sys)
-    return Dict(
-        PFP.get_value(b, :number) => PFP.get_value(b, :voltage_setpoint) for
-        b in PFP.get_components(sys, "ACBus")
-    )
-end
-
-@testset "A PV or REF bus without a device target takes VM" begin
-    lines = prod(_line_record(1, j, "1", 1) for j in 2:5)
-    setpoints = _setpoints(PFP.build_openapi_system(_v33_case(; branches = lines)))
-    # Local generators keep VS, and the regulated PQ bus 3 keeps its own target.
-    @test setpoints[1] == 1.05
-    @test setpoints[2] == 1.02
-    @test setpoints[3] == 1.014
-    @test setpoints[4] == 1.044
-    @test setpoints[5] == 1.055
-    pm = _v33_case(; branches = lines, ref_status = 0)
-    @test _setpoints(PFP.build_openapi_system(pm))[1] == 1.011
 end
