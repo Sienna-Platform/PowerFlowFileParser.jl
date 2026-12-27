@@ -34,6 +34,9 @@ const KNOWN_UNCONSUMED_PM_SECTIONS = Dict(
         "PSS/E MULTI-SECTION LINE groupings (segment lists for contingency resolution); every " *
         "segment is already emitted as its own branch or switching device and the schemas " *
         "have no grouping type.",
+    "solver_settings" =>
+        "PSS/E SYSTEM-WIDE DATA solver settings; write_solver_settings writes them to " *
+        "their own JSON file and the OpenAPI document has no field for them.",
 )
 
 """
@@ -224,9 +227,15 @@ end
     write_power_flow_case(dir, raw_file, dyr_file; kwargs...)
     write_power_flow_case(dir, pm_data, dyr; kwargs...)
 
-Parse a case once, write the solved operating point it carries as an outputs artifact in
-`dir`, and return the input document as an `OpenAPISystem`, as
-[`build_openapi_system`](@ref) does with the same arguments.
+Parse a case once, write its three products in `dir`, and return the input document as an
+`OpenAPISystem`, as [`build_openapi_system`](@ref) does with the same arguments. The products
+are:
+
+  - Inputs: the input document, as the system bundle of the outputs artifact.
+  - Outputs: the solved operating point the case carries, as an outputs artifact.
+  - Settings: the solver settings, as `settings.json` in the format of
+    [`write_solver_settings`](@ref). A case without solver settings (PSS/E v33 and older,
+    MATPOWER, or no SYSTEM-WIDE DATA block) has no settings file, and an `@info` says so.
 
 The artifact holds one `power_flow` model with one time step.
 It holds the voltage magnitude and angle of every bus as the file states them.
@@ -245,7 +254,8 @@ content: conflicting regulated voltages and an unresolvable regulated bus.
 
 `dir` is created when it does not exist.
 Each of these throws an `ArgumentError` before anything is written: `pm_data` that is not in
-per unit (parsed with `pm_data_corrections = false`) and an artifact already in `dir`.
+per unit (parsed with `pm_data_corrections = false`), and an artifact or a `settings.json`
+already in `dir`.
 The same error follows when a recorded entry lists a component more than once, lists one
 that is not in the document, or leaves out a component of a type whose entry covers every
 component.
@@ -267,7 +277,17 @@ function write_power_flow_case(dir::AbstractString, pm_data::PowerModelsData; kw
         )
     end
     (sys, rec) = _build_power_flow_case(pm_data; kwargs...)
+    # A `settings.json` from another case would pass as the settings of this one.
+    settings_path = joinpath(dir, SOLVER_SETTINGS_FILE)
+    if ispath(settings_path)
+        throw(ArgumentError("$settings_path already exists"))
+    end
     _write_artifact(dir, sys, rec)
+    if has_solver_settings(pm_data)
+        write_solver_settings(settings_path, pm_data)
+    else
+        @info "The case has no solver settings, so $dir has no $SOLVER_SETTINGS_FILE"
+    end
     return sys
 end
 

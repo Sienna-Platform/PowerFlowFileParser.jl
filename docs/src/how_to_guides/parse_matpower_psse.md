@@ -21,6 +21,37 @@ The PSS/E parser handles diverse modeling practices from transmission engineerin
 
 PowerFlowFileParser.jl has been tested with large cases including North American systems (WECC, MMWG), Latin American networks, and Caribbean grids, plus numerous open datasets.
 
+## Case Products
+
+The parser produces three things for a case:
+
+ 1. Inputs: the system document.
+ 2. Outputs: the solved operating point, as an outputs artifact.
+ 3. Settings: the solver settings, as a JSON file.
+
+`write_power_flow_case` writes all three in one directory. The settings file is
+`settings.json`:
+
+```julia
+write_power_flow_case("case_dir", "network.raw")
+```
+
+## Solver Settings
+
+A PSS/E v34 or v35 file can hold the solver settings in its SYSTEM-WIDE DATA block. A case
+without them has no `settings.json`. To write only the settings, which PowerFlows.jl reads
+as input:
+
+```julia
+pm_data = PowerModelsData("network.raw")
+if has_solver_settings(pm_data)
+    write_solver_settings("solver_settings.json", pm_data)
+end
+```
+
+The values keep the units of the source file. The file omits each field that the source file
+does not give. The RATING records are labels, so the file omits them.
+
 ## [Parsing Conventions](@id parse_conventions)
 
 PowerFlowFileParser.jl applies the following conventions when parsing MATPOWER and PSS/E files to ensure data consistency and compatibility with downstream applications:

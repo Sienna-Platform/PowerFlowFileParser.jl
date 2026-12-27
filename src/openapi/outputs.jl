@@ -131,6 +131,7 @@ The name of the dataset holding `entry` for the components of `type`:
 _dataset_name(entry::AbstractString, type::AbstractString) = "$(entry)__$(type)"
 
 const SYSTEM_DOCUMENT_FILE = "system.json"
+const SOLVER_SETTINGS_FILE = "settings.json"
 
 """
 Write the input document of `sys` as the system bundle of an outputs artifact, in the file

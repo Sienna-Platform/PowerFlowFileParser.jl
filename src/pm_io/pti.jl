@@ -2336,6 +2336,12 @@ function _parse_pti_data(data_io::IO)
     current_dtypes = tables.dtypes
 
     pti_data = Dict{String, Array{Dict}}()
+    if v34_or_later
+        settings = _parse_system_wide_data(data_lines, header_line_start)
+        if !isempty(settings)
+            pti_data["SYSTEM-WIDE DATA"] = [settings]
+        end
+    end
 
     section = popfirst!(active_sections)
     section_data = Dict{String, Any}()
