@@ -172,6 +172,17 @@ function _import_three_winding_metered_ends!(
     )
 end
 
+# MET: 1 or less is the from bus, 2 or more is the to bus.
+function _metered_end(met::Real)
+    if met <= 1
+        return "from"
+    end
+    return "to"
+end
+
+# A blank field of a switch record stays text. The default is the from bus.
+_metered_end(::AbstractString) = "from"
+
 "Imports remaining keys from a source component into detestation component, excluding keys in `exclude`"
 function _import_remaining_keys!(comp_dest::Dict, comp_src::Dict; exclude = [])
     for (k, v) in comp_src
@@ -250,12 +261,7 @@ function _psse2pm_branch!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                     "LEN" => pop!(branch, "LEN"),
                 )
                 if haskey(branch, "MET")
-                    sub_data["ext"]["metered_end"] =
-                        if branch["MET"] <= 1
-                            "from"
-                        else
-                            "to"
-                        end
+                    sub_data["ext"]["metered_end"] = _metered_end(branch["MET"])
                 else
                     sub_data["ext"]["metered_end"] =
                         if signed_to_bus_number < 0
@@ -2562,6 +2568,10 @@ function _build_switch_breaker_sub_data(
     sub_data["qsw"] = sub_data["reactive_power_flow"]
     sub_data["discrete_branch_type"] = discrete_device_type
     sub_data["ext"] = Dict{String, Any}()
+    # Substation switching devices have no MET field.
+    if haskey(dict_object, "MET")
+        sub_data["ext"]["metered_end"] = _metered_end(dict_object["MET"])
+    end
 
     if haskey(dict_object, "STAT")
         sub_data["state"] = pop!(dict_object, "STAT")
