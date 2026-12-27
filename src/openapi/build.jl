@@ -83,6 +83,7 @@ the document PowerSystems' `ComponentBaseUnit` importer expects. Keyword argumen
 reader unconsumed.
 
 The document holds the inputs of the case.
+It states the system frequency of a RAW header. A MATPOWER case has none.
 A machine regulates a bus voltage when it is in service, sits at a bus of type 2 or 3, and has
 a machine control mode (`WMOD`) other than 2 or 3.
 It then writes no reactive power setpoint.
@@ -96,11 +97,15 @@ A machine at an area-slack bus and the renewables made from `DGEN` load records 
 Bus types are the file's codes, except that an area-slack bus is typed SLACK.
 Node-breaker files carry the type on the node bus.
 
-Two regulating devices (machines, FACTS devices in normal mode and VSC converters under AC
-voltage control) that ask one bus for different voltages throw an `IS.DataFormatError`, with
-no tolerance:
+When regulating devices (machines, FACTS devices in normal mode and VSC converters under AC
+voltage control) ask one bus for different voltages, compared with no tolerance, the bus keeps
+the voltage of the first device that has a reactive power range, or of the first device when
+none has one, and each disagreement logs a warning:
 `Bus 7 is regulated to two different voltages: <device> asks for 1.02 pu, <device> asks for
-1.03 pu`.
+1.03 pu; keeping 1.02 pu`.
+Devices come in the order machines, FACTS devices, VSC converters, each by index.
+A machine has a reactive power range when its maximum exceeds its minimum; FACTS devices and
+VSC converters always have one.
 A regulating device whose regulated bus is not a bus of the case throws an
 `IS.DataFormatError`:
 `<device> regulates bus 99, which is not a bus of the case`.
@@ -111,6 +116,24 @@ function build_openapi_system(
     kwargs...,
 )
     return first(_build_power_flow_case(pm_data; power_units = power_units, kwargs...))
+end
+
+"""
+An empty document with the system frequency of the case, in Hz. A RAW header states it
+(`BASFRQ`), and the reader takes 60 Hz for an empty field. A MATPOWER case has none, so its
+document does not state one. The same is true for a value that is not positive and finite, with
+a warning.
+"""
+function _empty_document(data::Dict)
+    if !haskey(data, "base_frequency")
+        return PC.SystemDocument()
+    end
+    frequency = Float64(data["base_frequency"])
+    if !_is_valid_frequency(frequency)
+        @warn "The case header gives a system frequency of $frequency Hz. The document does not state a frequency, so its reader uses a default."
+        return PC.SystemDocument()
+    end
+    return PC.SystemDocument(; frequency = frequency)
 end
 
 """
@@ -128,7 +151,11 @@ function _build_power_flow_case(
     if isempty(data["bus"])
         throw(IS.DataFormatError("pm_data has no buses"))
     end
-    sys = OpenAPISystem(Float64(data["baseMVA"]); power_units = power_units)
+    sys = OpenAPISystem(
+        Float64(data["baseMVA"]),
+        _empty_document(data);
+        power_units = power_units,
+    )
     rec = RecordedOutputs(data["source_type"])
 
     read_loadzones!(sys, data; kwargs...)
