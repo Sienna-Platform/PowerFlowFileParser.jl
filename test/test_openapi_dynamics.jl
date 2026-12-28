@@ -7,7 +7,7 @@ dynamics_system(raw::AbstractString, dyr::AbstractString) = PFP.build_openapi_sy
 )
 
 const DYNAMIC_INJECTION_TYPES =
-    ("DynamicGenerator", "DynamicInverter", "AggregateDistributedGenerationA", "REGFMB1")
+    ("DynamicGenerator", "DynamicInverter", "AggregateDistributedGenerationA")
 
 dynamic_injections(sys) =
     [c for t in DYNAMIC_INJECTION_TYPES for c in PFP.get_components(sys, t)]
@@ -151,9 +151,27 @@ end
     @test [(p.x, p.y) for p in PFP.get_value(inner, :vdl_q)] == [(0.5, 0.4), (1.0, 1.2)]
     @test isempty(PFP.get_value(inner, :vdl_p))
     # The impedance of the unit is in the RAW file.
-    device = block("REGFMB1")
-    @test (PFP.get_value(device, :re), PFP.get_value(device, :xl)) == (0.01, 0.15)
-    @test PFP.get_value(device, :name) == "generator-103-1"
+    unit = only(
+        d for d in PFP.get_components(sys, "DynamicInverter") if
+        PFP.get_value(d, :name) == "generator-103-1"
+    )
+    filters = PFP.get_components(sys, "RLFilter")
+    impedances =
+        Dict(
+            PFP.get_value(f, :id) => (PFP.get_value(f, :rf), PFP.get_value(f, :lf)) for
+            f in filters
+        )
+    @test impedances[PFP.get_value(unit, :filter)] == (0.01, 0.15)
+    @test count(==((0.0, 0.0)), values(impedances)) == 1
+    for (class, type_name) in (
+        :converter => "GridFormingConverter",
+        :active_power_control => "ActiveGridFormingControllerB",
+        :reactive_power_control => "ReactiveGridFormingControllerB",
+        :inner_control => "GridFormingVoltageControllerB",
+        :reference_frame_rotation => "LimitedPLL",
+    )
+        @test PFP.get_value(unit, class) == PFP.get_value(block(type_name), :id)
+    end
     mktempdir() do dir
         file = joinpath(dir, "system.json")
         PFP.to_json(sys, file)

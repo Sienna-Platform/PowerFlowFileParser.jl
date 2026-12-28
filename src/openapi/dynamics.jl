@@ -117,14 +117,15 @@ function _override_machine!(
 end
 
 function _override_machine!(
-    ::Val{:REGFMB1},
+    ::Val{:RLFilter},
     fields::Dict{String, Any},
     r::Float64,
     x::Float64,
     ::AbstractString,
 )
-    fields["Re"] = r
-    fields["XL"] = x
+    # Another inverter has the values of the default filter.
+    get!(fields, "rf", r)
+    get!(fields, "lf", x)
     return
 end
 

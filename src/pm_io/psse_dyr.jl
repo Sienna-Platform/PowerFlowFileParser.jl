@@ -423,7 +423,8 @@ An inverter record has `converter`, `active_power_control`, `reactive_power_cont
 
 A `.dyr` file does not hold these values. Phase 2 must set them from the static data:
 `name`, `base_power` and `frequency_ref` of the injection, `R` (RSORCE) and `Xd_p` (XSORCE) of
-`BaseMachine`, `R` of the other machines, and `Re` (RSORCE) and `XL` (XSORCE) of `REGFMB1`.
+`BaseMachine`, `R` of the other machines, and `rf` (RSORCE) and `lf` (XSORCE) of the
+`RLFilter` of a grid-forming inverter.
 """
 struct DyrRecord
     bus::Int
@@ -559,13 +560,16 @@ function _dyr_blocks(
     return blocks
 end
 
+# Only the outer controls of REEC_B and REEC_D can have a plant control before them.
+_takes_plant_control(type::String) = endswith(type, r"RenewableControllerA[BD]")
+
 """
 Set `Plant_Flag` in the two outer controls. Without a REPCA1 record there is no plant control,
 and its fields stay out of the document.
 """
 function _set_plant_flag!(components::Dict{String, DyrComponent}, has_plant::Bool)
     for class in keys(DYR_PLANT_FIELDS)
-        if haskey(components, class)
+        if haskey(components, class) && _takes_plant_control(components[class].type)
             components[class].fields["Plant_Flag"] = has_plant
         end
     end
@@ -699,7 +703,7 @@ Group the models of each (bus, id) into a [`DyrRecord`](@ref). The input comes f
 
 A model that is not in the mapping table gives a warning and is skipped. A (bus, id) with
 missing companion models gives an error: a generator needs a machine and a shaft model, an
-inverter needs REECB1 or REECDU1. Without REPCA1, `Plant_Flag` is false. A missing
+inverter needs REECB1, REECDU1 or REGFMB1U. Without REPCA1, `Plant_Flag` is false. A missing
 exciter, governor or stabilizer, converter, filter, DC source or frequency estimator takes
 the default of [`dyr_defaults`](@ref).
 """

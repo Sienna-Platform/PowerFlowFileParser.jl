@@ -442,17 +442,73 @@ end
     @test only(keys(parsed[101])) == ("REGFMB1U", "1")
     @test length(parsed[101][("REGFMB1U", "1")]) == 31
     rec = PFP.assemble_dyr(parsed)[101]["1"]
-    @test rec.kind == :der
-    @test dyr_type(rec, "dynamic_injection") == "REGFMB1"
-    @test dyr_fields(rec, "dynamic_injection") == Dict{String, Any}(
-        "wFlag" => false, "VdrpFlag" => true, "QVFlag" => false, "PQFlag" => true,
-        "FFlag" => true, "ESFlag" => false, "mq" => 1.5, "kpv" => 2.5, "kiv" => 3.5,
-        "mp" => 4.5, "dw_lim" => (min = 6.5, max = 5.5), "kpPLL" => 7.5, "kiPLL" => 8.5,
-        "dwPLL_lim" => (min = 10.5, max = 9.5), "Tp" => 11.5, "H" => 12.5, "D1" => 13.5,
-        "D2" => 14.5, "wD" => 15.5, "ImaxSS" => 16.5, "kf" => 17.5, "kI" => 18.5,
-        "ImaxF" => 19.5, "TPf" => 20.5, "TQf" => 21.5, "TVf" => 22.5, "TIf" => 23.5,
-        "Ke" => 24.5, "VPLLfrz" => 25.5,
+    @test rec.kind == :inverter
+    for (class, type, fields) in (
+        (
+            "active_power_control",
+            "ActiveGridFormingControllerB",
+            Dict{String, Any}(
+                "wFlag" => false,
+                "FFlag" => true,
+                "mp" => 4.5,
+                "Tp" => 11.5,
+                "H" => 12.5,
+                "D1" => 13.5,
+                "D2" => 14.5,
+                "wD" => 15.5,
+                "dw_lim" => (min = 6.5, max = 5.5),
+                "TPf" => 20.5,
+            ),
+        ),
+        (
+            "reactive_power_control",
+            "ReactiveGridFormingControllerB",
+            Dict{String, Any}(
+                "VdrpFlag" => true,
+                "QVFlag" => false,
+                "mq" => 1.5,
+                "TQf" => 21.5,
+            ),
+        ),
+        (
+            "inner_control",
+            "GridFormingVoltageControllerB",
+            Dict{String, Any}(
+                "PQFlag" => true,
+                "ESFlag" => false,
+                "kpv" => 2.5,
+                "kiv" => 3.5,
+                "ImaxSS" => 16.5,
+                "kf" => 17.5,
+                "kI" => 18.5,
+                "Ke" => 24.5,
+                "TVf" => 22.5,
+                "TIf" => 23.5,
+            ),
+        ),
+        (
+            "reference_frame_rotation",
+            "LimitedPLL",
+            Dict{String, Any}(
+                "kp_pll" => 7.5,
+                "ki_pll" => 8.5,
+                "dw_lim" => (min = 10.5, max = 9.5),
+                "V_frz" => 25.5,
+            ),
+        ),
+        (
+            "converter",
+            "GridFormingConverter",
+            Dict{String, Any}(
+                "ImaxF" => 19.5,
+            ),
+        ),
+        # The impedance of the unit is in the RAW file.
+        ("filter", "RLFilter", Dict{String, Any}()),
     )
+        @test dyr_type(rec, class) == type
+        @test dyr_fields(rec, class) == fields
+    end
     @test_throws DataFormatError PFP.parse_dyr_text("$header $values 1.0 /")
     @test_throws DataFormatError PFP.parse_dyr_text("101 'USRMDL' 1 /")
     @test_logs (:warn, r"OTHER.*not supported") PFP.assemble_dyr(
