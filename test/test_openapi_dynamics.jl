@@ -161,6 +161,33 @@ end
     end
 end
 
+@testset "dynamics: new machine, exciter and governor models of a dyr file" begin
+    text = """
+    101 'GENTPJ1' 1 6.7 0.04 0.0 0.08 3.0 0.0 2.1 2.0 0.26 2.0 0.2 0.2 0.15 0.05 0.4 0.1 /
+    101 'AC7B' 1 0.01 20 10 0 0 100 -100 5 1 20 -20 0 10 0 1 0 1 0.15 0.6 1 0.8 15 0 3 0.05 4 0.2 /
+    101 'HYG3' 1 1 0.05 0 0 0.05 1.5 0.3 0.5 0.1 2 0.05 0.15 -0.15 1 0 0
+        0.1 0 0.5 0.6 0.9 0.95 0 0 0 0 0 0 1 0.08 1.3 1.2 0 110 0.0003 0 -0.0003 /
+    101 'IEEEVC' 1 0.01 0.05 /
+    102 'GENCLS' 1 3.1 2.0 /
+    103 'GENCLS' 1 3.1 2.0 /
+    """
+    pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+    unit = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 101)
+    unit["r_source"] = 0.01
+    sys = PFP.build_openapi_system(pm, PFP.assemble_dyr(PFP.parse_dyr_text(text)))
+    @test isempty(dynamic_link_problems(sys))
+    block(type_name) = only(PFP.get_components(sys, type_name))
+    # The resistance of the machine is in the RAW file.
+    @test PFP.get_value(block("GENTPJ"), :r) == 0.01
+    @test PFP.get_value(block("ESAC7C"), :vfe_max) == 15.0
+    curve = PFP.get_value(block("HYG3"), :gate_curve)
+    @test [(p.x, p.y) for p in curve] == [(0.1, 0.0), (0.5, 0.6), (0.9, 0.95)]
+    @test PFP.get_value(block("HYG3"), :t_rate) == 110.0
+    generator = named(sys, "DynamicGenerator", "generator-101-1")
+    @test PFP.get_value(generator, :r_comp) == -0.01
+    @test PFP.get_value(generator, :x_comp) == -0.05
+end
+
 @testset "dynamics: 240 bus WECC" begin
     sys = dynamics_system("240busWECC_2018_PSS33.raw", "240busWECC_2018_PSS.dyr")
     @test length(dynamic_injections(sys)) == 146

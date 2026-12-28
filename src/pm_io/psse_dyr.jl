@@ -35,8 +35,19 @@ struct DyrString <: DyrSource
     index::Int
 end
 
-struct DyrConst <: DyrSource
-    value::Float64
+struct DyrConst{T} <: DyrSource
+    value::T
+end
+
+"Value with the opposite sign."
+struct DyrNegative <: DyrSource
+    index::Int
+end
+
+"Rate limits `(min, max)`. The closing rate becomes the lower limit with any sign in the record."
+struct DyrRateLimits <: DyrSource
+    closing::Int
+    opening::Int
 end
 
 "Pair `(min, max)` read from two indices."
@@ -167,6 +178,16 @@ end
 dyr_value(s::DyrConst, ::Vector{Float64}, ::AbstractString) = s.value
 
 dyr_value(s::DyrRef, ::Vector{Float64}, ::AbstractString) = s
+
+dyr_value(s::DyrNegative, values::Vector{Float64}, context::AbstractString) =
+    -_dyr_param(values, s.index, context)
+
+function dyr_value(s::DyrRateLimits, values::Vector{Float64}, context::AbstractString)
+    return (
+        min = -abs(_dyr_param(values, s.closing, context)),
+        max = _dyr_param(values, s.opening, context),
+    )
+end
 
 function dyr_value(s::DyrMinMax, values::Vector{Float64}, context::AbstractString)
     return (
@@ -394,14 +415,15 @@ end
 Dynamic data of one (bus, id). The field `kind` is `:generator`, `:inverter` or `:der`.
 The field `components` lists class => component in schema order. A generator record has
 `base_machine` (when the machine type needs it), `synchronous_machine_dynamics`, `shaft`,
-`excitation_system_dynamics`, `turbine_governor_dynamics` and `power_system_stabilizer_dynamics`.
+`excitation_system_dynamics`, `turbine_governor_dynamics` and `power_system_stabilizer_dynamics`,
+and `dynamic_injection` when a record has fields of the generator itself.
 An inverter record has `converter`, `active_power_control`, `reactive_power_control`,
 `inner_control`, `dc_source`, `reference_frame_rotation` and `filter`. It has no
 `current_limitation`: the schema allows null. A `:der` record has `dynamic_injection`.
 
 A `.dyr` file does not hold these values. Phase 2 must set them from the static data:
 `name`, `base_power` and `frequency_ref` of the injection, `R` (RSORCE) and `Xd_p` (XSORCE) of
-`BaseMachine`, `R` of the base machine, and `Re` (RSORCE) and `XL` (XSORCE) of `REGFMB1`.
+`BaseMachine`, `R` of the other machines, and `Re` (RSORCE) and `XL` (XSORCE) of `REGFMB1`.
 """
 struct DyrRecord
     bus::Int
@@ -430,6 +452,7 @@ const DYR_CLASS_ORDER = Dict{Symbol, Vector{String}}(
         "excitation_system_dynamics",
         "turbine_governor_dynamics",
         "power_system_stabilizer_dynamics",
+        "dynamic_injection",
     ],
     :inverter => [
         "converter",
@@ -467,6 +490,9 @@ const DYR_INVERTER_DEFAULTS = Dict{String, DyrComponent}(
     "dc_source" => DyrComponent("FixedDCSource", Dict{String, Any}("voltage" => 750.0)),
 )
 
+# A generator can have no base machine and no record for its own fields.
+const DYR_OPTIONAL_CLASSES = ("base_machine", "dynamic_injection")
+
 dyr_defaults(::Val{:generator}) = DYR_GENERATOR_DEFAULTS
 dyr_defaults(::Val{:inverter}) = DYR_INVERTER_DEFAULTS
 dyr_defaults(::Val{:der}) = Dict{String, DyrComponent}()
@@ -480,6 +506,25 @@ function _warn_second_unit(values::Vector{Float64}, context::AbstractString)
     if !iszero(bus)
         id = _dyr_integer(_dyr_param(values, 2, context), context)
         @warn "$context: the governor also drives unit $id at bus $bus. The schema has no field for a second unit, so the document does not have this link."
+    end
+    return
+end
+
+"""
+Warn about the dead bands of the hydro governors that the schema has no field for: the one of
+the gate, the hysteresis, and a lower side that is not the opposite of the upper one.
+"""
+function _warn_dead_bands(model::String, values::Vector{Float64}, context::AbstractString)
+    param(i) = _dyr_param(values, i, context)
+    dropped = if model == "HYG3"
+        !iszero(param(16)) || !iszero(param(36)) || param(37) != -param(35)
+    elseif model == "HYGOVR1"
+        !iszero(param(2)) || !iszero(param(21))
+    else
+        false
+    end
+    if dropped
+        @warn "$context: the document has only the upper side of the dead band of the speed. The schema has no field for the other dead bands and the hysteresis."
     end
     return
 end
@@ -602,7 +647,7 @@ function _dyr_finish(
     for class in DYR_CLASS_ORDER[kind]
         if haskey(components, class)
             push!(ordered, class => components[class])
-        elseif class != "base_machine"
+        elseif kind != :generator || !(class in DYR_OPTIONAL_CLASSES)
             throw(
                 DataFormatError(
                     "$where_: no model for $class. A companion model is missing from the .dyr file",
@@ -626,6 +671,7 @@ function _dyr_assemble_bus(bus::Int, bus_data::Dict{Tuple{String, String}, Vecto
         if model == "IEEEG1"
             _warn_second_unit(bus_data[(model, id)], context)
         end
+        _warn_dead_bands(model, bus_data[(model, id)], context)
         entry = DYR_MODEL_TABLE[model]
         if get!(kinds, id, entry.kind) != entry.kind
             throw(

@@ -41,7 +41,7 @@ function _set_dyr_field!(s::Staged{T}, prop::Symbol, value::NamedTuple) where {T
 end
 
 function _set_dyr_field!(s::Staged{T}, prop::Symbol, points::Vector{<:NamedTuple}) where {T}
-    point_type = eltype(fieldtype(T, prop))
+    point_type = eltype(_compound_type(T, prop))
     s.fields[prop] = point_type[point_type(; point...) for point in points]
     return
 end
@@ -85,18 +85,12 @@ _override_machine!(::Val, ::Dict{String, Any}, ::Float64, ::Float64, ::AbstractS
     nothing
 
 function _override_machine!(
-    ::Val{:RoundRotorMachine},
-    fields::Dict{String, Any},
-    r::Float64,
-    ::Float64,
-    ::AbstractString,
-)
-    fields["R"] = r
-    return
-end
-
-function _override_machine!(
-    ::Val{:SalientPoleMachine},
+    ::Union{
+        Val{:RoundRotorMachine},
+        Val{:SalientPoleMachine},
+        Val{:GENTPJ},
+        Val{:GENQEC},
+    },
     fields::Dict{String, Any},
     r::Float64,
     ::Float64,
@@ -179,6 +173,11 @@ function _emit_dynamics!(
             set_value!(injection, _dyr_property(PD.DynamicGenerator, class), id)
         end
     end
+    for (class, component) in components
+        if class == "dynamic_injection"
+            _set_dyr_fields!(injection, component, ids)
+        end
+    end
     set_value!(injection, :base_power, base_power, "MVA")
     add_component!(sys, injection)
     return get_value(injection, :id)
@@ -226,9 +225,9 @@ function _emit_dynamics!(
     return get_value(injection, :id)
 end
 
-# The record of a `:der` model is the injection itself: it has no separate function blocks.
-_dyr_block_classes(::Val, components) = components
-_dyr_block_classes(::Val{:der}, components) = Pair{String, DyrComponent}[]
+# A `dynamic_injection` has fields of the injection itself, so it is not a function block.
+_dyr_blocks_of_injection(components) =
+    filter(component -> first(component) != "dynamic_injection", components)
 
 """
 Emit the function blocks and the dynamic injection of `record`, and return the injection id.
@@ -246,7 +245,7 @@ function make_dynamic_injection!(
 )
     reg = get_registry(sys)
     components = _with_source_impedance(record, r, x, name)
-    blocks = _dyr_block_classes(Val(record.kind), components)
+    blocks = _dyr_blocks_of_injection(components)
     ids = Dict{String, Int}(class => next_id!(reg) for (class, _) in blocks)
     for (class, component) in blocks
         _emit_dyr_block!(sys, ids[class], component, ids)

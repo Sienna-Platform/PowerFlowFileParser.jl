@@ -282,6 +282,122 @@ dyr_record(id, values) = PFP.assemble_dyr(
     )
 end
 
+@testset "dyr: machines GENTPJ1 and GENQECU" begin
+    machine(rec) = dyr_fields(rec, "synchronous_machine_dynamics")
+    reactances = Dict{String, Any}(
+        "R" => 0.0, "Td0_p" => 1.5, "Td0_pp" => 2.5, "Tq0_p" => 3.5, "Tq0_pp" => 4.5,
+        "Xd" => 7.5, "Xq" => 8.5, "Xd_p" => 9.5, "Xq_p" => 10.5, "Xd_pp" => 11.5,
+        "Xq_pp" => 12.5, "Xl" => 13.5, "Se" => [14.5, 15.5],
+    )
+    values = join(dyr_numbers(16), " ")
+    for (record, type, own) in (
+        ("'GENTPJ1' 1 $values", "GENTPJ", Dict("Kis" => 16.5)),
+        (
+            "'USRMDL' 1 'GENQECU' 1 1 1 16 6 1 0 $values",
+            "GENQEC",
+            Dict("Kw" => 16.5, "sat_flag" => 0),
+        ),
+    )
+        rec = PFP.assemble_dyr(PFP.parse_dyr_text("101 $record /"))[101]["1"]
+        @test dyr_type(rec, "synchronous_machine_dynamics") == type
+        @test machine(rec) == merge(reactances, own)
+        @test dyr_fields(rec, "shaft") == Dict{String, Any}("H" => 5.5, "D" => 6.5)
+    end
+end
+
+@testset "dyr: exciters AC7B, AC7C, ST4C, REXSYS and REXSY1" begin
+    exciter(id, values) = dyr_fields(dyr_record(id, values), "excitation_system_dynamics")
+    rotating = Dict{String, Any}(
+        "Tr" => 1.5, "K_pr" => 2.5, "K_ir" => 3.5, "K_dr" => 4.5, "T_dr" => 5.5,
+        "Vr_lim" => (min = 7.5, max = 6.5), "K_pa" => 8.5, "K_ia" => 9.5,
+        "Va_lim" => (min = 11.5, max = 10.5), "Kp" => 12.5, "Kl" => 13.5,
+        "K_f1" => 14.5, "K_f2" => 15.5, "K_f3" => 16.5, "T_f3" => 17.5, "Kc" => 18.5,
+        "Kd" => 19.5, "Ke" => 20.5, "Te" => 21.5, "VFE_max" => 22.5, "VE_min" => 23.5,
+        "E_sat" => [24.5, 26.5], "Se" => [25.5, 27.5],
+    )
+    neutral = Dict{String, Any}(
+        "SW1_Flag" => 1, "SW2_Flag" => 1, "Ki" => 0.0, "Xl" => 0.0, "thetap" => 0.0,
+        "Kc1" => 0.0, "VB_max" => 0.0, "Kr" => 0.0,
+    )
+    source = Dict{String, Any}(
+        "SW1_Flag" => 2, "SW2_Flag" => 1, "Ki" => 28.5, "Xl" => 29.5, "thetap" => 30.5,
+        "Kc1" => 31.5, "VB_max" => 32.5, "Kr" => 33.5,
+    )
+    @test exciter("'AC7B' 1", dyr_numbers(27)) == merge(rotating, neutral)
+    @test exciter("'AC7C' 1", [1; 1; 1; 1; 2; 1; dyr_numbers(33)]) ==
+          merge(rotating, source)
+    @test exciter("'ST4C' 1", [1; 1; 1; 1; 2; dyr_numbers(21)]) == Dict{String, Any}(
+        "SW1_Flag" => 2, "Tr" => 1.5, "K_pr" => 2.5, "K_ir" => 3.5,
+        "Vr_lim" => (min = 5.5, max = 4.5), "K_pm" => 6.5, "K_im" => 7.5,
+        "Vm_lim" => (min = 9.5, max = 8.5), "Ta" => 10.5,
+        "Va_lim" => (min = 12.5, max = 11.5), "Kg" => 13.5, "Tg" => 14.5, "VG_max" => 15.5,
+        "Kp" => 16.5, "Ki" => 17.5, "Xl" => 18.5, "thetap" => 19.5, "Kc" => 20.5,
+        "VB_max" => 21.5,
+    )
+    numbers = dyr_numbers(33)
+    numbers[16] = 2
+    regulators = Dict{String, Any}(
+        "Tr" => 1.5, "K_vp" => 2.5, "K_vi" => 3.5, "Vi_max" => 4.5, "Ta" => 5.5,
+        "Tb1" => 6.5, "Tc1" => 7.5, "Tb2" => 8.5, "Tc2" => 9.5,
+        "Vr_lim" => (min = 11.5, max = 10.5), "Kf" => 12.5, "Tf" => 13.5,
+        "T_f1" => 14.5,
+        "T_f2" => 15.5, "feedback_flag" => 2, "K_ip" => 17.5, "K_ii" => 18.5,
+        "Tp" => 19.5,
+        "Vf_lim" => (min = 21.5, max = 20.5), "Kh" => 22.5, "Ke" => 23.5, "Te" => 24.5,
+        "Kc" => 25.5, "Kd" => 26.5, "E_sat" => [27.5, 29.5], "Se" => [28.5, 30.5],
+        "F_1imf" => 31.5, "limit_flag" => 1, "Xc" => 0.0, "VC_max" => 0.0,
+    )
+    @test exciter("'REXSYS' 1", numbers[1:31]) == regulators
+    @test exciter("'REXSY1' 1", numbers) ==
+          merge(regulators, Dict("Xc" => 32.5, "VC_max" => 33.5))
+end
+
+@testset "dyr: hydro governors HYG3 and HYGOVR1" begin
+    governor(rec) = dyr_fields(rec, "turbine_governor_dynamics")
+    values = dyr_numbers(36)
+    values[[15, 35]] .= 0.0
+    values[36] = -values[34]
+    values[24:27] .= 0.0
+    rec = @test_logs dyr_record("'HYG3' 1 1", values)
+    @test dyr_type(rec, "turbine_governor_dynamics") == "HYG3"
+    @test governor(rec) == Dict{String, Any}(
+        "PID_Flag" => true, "R_gate" => 1.5, "R_elec" => 2.5, "Tt" => 3.5, "Td" => 4.5,
+        "K2" => 5.5, "Ki" => 6.5, "K1" => 7.5, "Tf" => 8.5, "Kg" => 9.5, "Tp" => 10.5,
+        "V_lim" => (min = -12.5, max = 11.5), "G_lim" => (min = 14.5, max = 13.5),
+        "gate_curve" => [(x = k + 0.5, y = k + 1.5) for k in 16:2:22],
+        "h0" => 28.5, "q_nl" => 29.5, "Tw" => 30.5, "At" => 31.5, "D_turb" => 32.5,
+        "T_rate" => 33.5, "db" => 34.5,
+    )
+    values[35] = 0.1
+    @test_logs (:warn, r"HYG3.*hysteresis") dyr_record("'HYG3' 1 1", values)
+
+    values = dyr_numbers(26)
+    values[[2, 21]] .= 0.0
+    values[18] = -18.5
+    rec = @test_logs dyr_record("'HYGOVR1' 1", values)
+    @test dyr_type(rec, "turbine_governor_dynamics") == "HYGOVR"
+    @test governor(rec) == Dict{String, Any}(
+        "db" => 1.5, "Td" => 3.5, "T1" => 4.5, "T2" => 5.5, "T3" => 6.5, "T4" => 7.5,
+        "T5" => 8.5, "T6" => 9.5, "T7" => 10.5, "T8" => 11.5, "Ki" => 12.5, "R" => 13.5,
+        "Tt" => 14.5, "Kg" => 15.5, "Tp" => 16.5, "V_lim" => (min = -18.5, max = 17.5),
+        "G_lim" => (min = 20.5, max = 19.5), "P_lim" => (min = -99.0, max = 99.0),
+        "Tw" => 22.5, "At" => 23.5, "D_turb" => 24.5, "q_nl" => 25.5, "T_rate" => 26.5,
+    )
+    values[21] = 0.1
+    @test_logs (:warn, r"HYGOVR1.*dead band") dyr_record("'HYGOVR1' 1", values)
+end
+
+@testset "dyr: compensation of the exciter" begin
+    injection(id, values) = dyr_fields(dyr_record(id, values), "dynamic_injection")
+    @test injection("'COMP' 1", [0.05]) ==
+          Dict{String, Any}("R_comp" => 0.0, "X_comp" => 0.05)
+    @test injection("'IEEEVC' 1", [0.01, 0.05]) ==
+          Dict{String, Any}("R_comp" => -0.01, "X_comp" => -0.05)
+    rec = dyr_record("'IEEET1' 1", [dyr_numbers(9); 0; dyr_numbers(4)])
+    @test !PFP.has_component(rec, "dynamic_injection")
+    @test_throws DataFormatError dyr_record("'COMP' 1", ["0.05 /\n101 'IEEEVC' 1 0.0 0.05"])
+end
+
 @testset "dyr: stabilizers PSS2A, PSS2B and PSS2C" begin
     inputs = [1, 0, 3, 7, 5, 2]
     common = Dict{String, Any}(
