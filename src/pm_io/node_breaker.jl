@@ -36,6 +36,10 @@ _new_node_breaker() = (;
     switches = _NB_SWITCH[],
 )
 
+# TERMINAL codes of loads, fixed shunts and switched shunts. PSS(R)E keeps an in-service one in
+# the power balance of its bus when its node is out of service.
+const _BUS_BALANCE_TERMINAL_TYPES = ("L", "F", "S")
+
 # Stand-in for a case with nothing to route. Shared, so it must only ever be read:
 # `_prepare_node_breaker!` returns it when there is no substation data to materialize,
 # and `_create_node_breaker_switch_entries!` passes it to suppress routing.
@@ -92,6 +96,7 @@ function _prepare_node_breaker!(pm_data::Dict)
         idx = get(sub, "index", 0)
         # local NI -> assigned bus number for this substation
         ni_to_no = Dict{Int, Int}()
+        out_of_service = Set{Int}()
         # Group every node by PSS(R)E bus I, in service or not: an out-of-service node
         # still materializes as a bus so the devices wired to it survive and are
         # handled by the isolated-bus policy rather than silently disappearing.
@@ -163,6 +168,9 @@ function _prepare_node_breaker!(pm_data::Dict)
                 haskey(n, "vm") && (rec["vm"] = n["vm"])
                 haskey(n, "va") && (rec["va"] = n["va"])
                 ni_to_no[n["number"]] = num
+                if get(n, "status", 1) != 1
+                    push!(out_of_service, n["number"])
+                end
                 nb.node_number[(idx, n["number"])] = num
                 nb.bus_node[(I, n["number"])] = num
                 rec_ext = get!(() -> Dict{String, Any}(), rec, "ext")
@@ -192,7 +200,11 @@ function _prepare_node_breaker!(pm_data::Dict)
                 push!(nb.unplaced_terminals, key)
                 continue
             end
-            target = ni_to_no[t["node"]]
+            if t["node"] in out_of_service && t["type"] in _BUS_BALANCE_TERMINAL_TYPES
+                target = t["bus"]
+            else
+                target = ni_to_no[t["node"]]
+            end
             # PSS(R)E requires a device identifier to be unique among devices of its type
             # at a bus, so two records on one key point to malformed data. The later
             # record wins, and the warning names both nodes.

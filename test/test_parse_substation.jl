@@ -349,8 +349,8 @@ end
     # The device wired to the out-of-service node is kept, not dropped.
     @test length(nb.switches) == 1
     @test nb.switches[1].from == 10 && nb.switches[1].to == new_no
-    # A load with that terminal's id is routed onto the out-of-service node-bus.
-    @test PowerFlowFileParser._nb_target(nb, 10, "L", nothing, "1") == new_no
+    # A load with that terminal's id stays in the balance of its bus.
+    @test PowerFlowFileParser._nb_target(nb, 10, "L", nothing, "1") == 10
 end
 
 @testset "_prepare_node_breaker! copies the source record without sharing mutable state" begin
@@ -458,7 +458,7 @@ Bus 2 hosts substation nodes 1 and 2; node 2 is out of service and carries the d
 Q
 """
 
-@testset "every routable section attaches its record to the terminal's node-bus" begin
+@testset "each section routes the devices of an out-of-service node" begin
     pm_data = PowerFlowFileParser.parse_file(
         IOBuffer(OOS_NODE_DEVICE_RAW);
         filetype = "raw",
@@ -480,25 +480,26 @@ Q
     @test oos_bus["bus_type"] == 4
     @test oos_bus["bus_status"] == false
 
+    # PSS(R)E keeps loads and shunts of an out-of-service node in the balance of their bus.
     @testset "load and its distributed generation" begin
         load = only(values(pm_data["load"]))
-        @test load["load_bus"] == oos_no
-        @test load["status"] == false
+        @test load["load_bus"] == 2
+        @test load["status"] == true
         # The PSS(R)E identity keeps the bus number the RAW file declared.
         @test load["source_id"][2] == 2
         dgen = only(values(pm_data["distributed_generation"]))
-        @test dgen["bus"] == oos_no
+        @test dgen["bus"] == 2
         @test dgen["source_id"][2] == 2
     end
 
     @testset "fixed and switched shunts" begin
         shunt = only(values(pm_data["shunt"]))
-        @test shunt["shunt_bus"] == oos_no
-        @test shunt["status"] == false
+        @test shunt["shunt_bus"] == 2
+        @test shunt["status"] == true
         @test shunt["source_id"][2] == 2
         sw_shunt = only(values(pm_data["switched_shunt"]))
-        @test sw_shunt["shunt_bus"] == oos_no
-        @test sw_shunt["status"] == false
+        @test sw_shunt["shunt_bus"] == 2
+        @test sw_shunt["status"] == true
         @test strip(sw_shunt["sw_id"]) == "A"
         @test sw_shunt["source_id"][2] == 2
     end
