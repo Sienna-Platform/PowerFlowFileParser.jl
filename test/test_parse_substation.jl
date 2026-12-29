@@ -349,8 +349,8 @@ end
     # The device wired to the out-of-service node is kept, not dropped.
     @test length(nb.switches) == 1
     @test nb.switches[1].from == 10 && nb.switches[1].to == new_no
-    # A load with that terminal's id stays in the balance of its bus.
-    @test PowerFlowFileParser._nb_target(nb, 10, "L", nothing, "1") == 10
+    # A load with that terminal's id is routed onto the out-of-service node-bus.
+    @test PowerFlowFileParser._nb_target(nb, 10, "L", nothing, "1") == new_no
 end
 
 @testset "_prepare_node_breaker! copies the source record without sharing mutable state" begin
@@ -458,7 +458,53 @@ Bus 2 hosts substation nodes 1 and 2; node 2 is out of service and carries the d
 Q
 """
 
-@testset "each section routes the devices of an out-of-service node" begin
+# The same case with a breaker between the live node 1 and the out-of-service node 2.
+_breaker_case(status::Int) = replace(
+    OOS_NODE_DEVICE_RAW,
+    "BEGIN SUBSTATION SWITCHING DEVICE DATA\n" =>
+        "BEGIN SUBSTATION SWITCHING DEVICE DATA\n" *
+        "     1,     2,'1 ','CB1                                     ',   2,   $status,   1, 0.00010, 500.00, 500.00, 500.00\n",
+)
+
+@testset "an injector behind an open breaker is unavailable" begin
+    logger = Test.TestLogger(; min_level = Logging.Warn)
+    pm_data = with_logger(logger) do
+        PowerFlowFileParser.parse_file(IOBuffer(_breaker_case(0)); filetype = "raw")
+    end
+    node = only(
+        b for b in values(pm_data["bus"]) if
+        get(get(b, "ext", Dict{String, Any}()), "nb_node", nothing) == 2
+    )
+    @test node["bus_type"] == 4
+    @test only(values(pm_data["breaker"]))["state"] == 0
+    for (section, bus_key, status_key, label) in (
+        ("load", "load_bus", "status", "Load 1"),
+        ("shunt", "shunt_bus", "status", "Fixed shunt 1"),
+        ("switched_shunt", "shunt_bus", "status", "Switched shunt A"),
+        ("gen", "gen_bus", "gen_status", "Generator 1"),
+        ("distributed_generation", "bus", "status", "Distributed generation of load 1"),
+    )
+        device = only(d for d in values(pm_data[section]) if d[bus_key] == node["bus_i"])
+        @test device[status_key] == false
+        message = only(
+            l.message for l in logger.logs if startswith(string(l.message), "$label at ")
+        )
+        @test occursin("node 2 of substation 1, bus 2", message)
+        @test occursin("AVAILABLE in its own record", message)
+        @test occursin("the SWITCH that connects it is OPEN", message)
+    end
+end
+
+@testset "an injector behind a closed breaker stays available" begin
+    pm_data =
+        PowerFlowFileParser.parse_file(IOBuffer(_breaker_case(1)); filetype = "raw")
+    load = only(values(pm_data["load"]))
+    @test load["status"] == true
+    @test only(values(pm_data["distributed_generation"]))["status"] == 1
+    @test pm_data["bus"][load["load_bus"]]["bus_type"] != 4
+end
+
+@testset "every routable section attaches its record to the terminal's node-bus" begin
     pm_data = PowerFlowFileParser.parse_file(
         IOBuffer(OOS_NODE_DEVICE_RAW);
         filetype = "raw",
@@ -480,26 +526,25 @@ Q
     @test oos_bus["bus_type"] == 4
     @test oos_bus["bus_status"] == false
 
-    # PSS(R)E keeps loads and shunts of an out-of-service node in the balance of their bus.
     @testset "load and its distributed generation" begin
         load = only(values(pm_data["load"]))
-        @test load["load_bus"] == 2
-        @test load["status"] == true
+        @test load["load_bus"] == oos_no
+        @test load["status"] == false
         # The PSS(R)E identity keeps the bus number the RAW file declared.
         @test load["source_id"][2] == 2
         dgen = only(values(pm_data["distributed_generation"]))
-        @test dgen["bus"] == 2
+        @test dgen["bus"] == oos_no
         @test dgen["source_id"][2] == 2
     end
 
     @testset "fixed and switched shunts" begin
         shunt = only(values(pm_data["shunt"]))
-        @test shunt["shunt_bus"] == 2
-        @test shunt["status"] == true
+        @test shunt["shunt_bus"] == oos_no
+        @test shunt["status"] == false
         @test shunt["source_id"][2] == 2
         sw_shunt = only(values(pm_data["switched_shunt"]))
-        @test sw_shunt["shunt_bus"] == 2
-        @test sw_shunt["status"] == true
+        @test sw_shunt["shunt_bus"] == oos_no
+        @test sw_shunt["status"] == false
         @test strip(sw_shunt["sw_id"]) == "A"
         @test sw_shunt["source_id"][2] == 2
     end

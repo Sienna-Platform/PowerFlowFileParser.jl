@@ -498,12 +498,37 @@ function _is_synch_condenser(
     return false
 end
 
+_is_disconnected_isolated_bus(pm_data::Dict{String, Any}, bus::Int) =
+    pm_data["bus"][bus]["bus_type"] == PM_BUS_TYPE_ISOLATED &&
+    !(bus in pm_data["connected_buses"])
+
+# The RAW record of the device and the state of its switch disagree. The switch decides.
+function _warn_disconnected_injector(
+    pm_data::Dict{String, Any},
+    bus::Int,
+    device::String,
+)
+    ext = get(pm_data["bus"][bus], "ext", Dict{String, Any}())
+    location = if haskey(ext, "nb_node")
+        "node $(ext["nb_node"]) of substation $(ext["nb_substation"]), bus $(ext["nb_bus"])"
+    else
+        "bus $bus"
+    end
+    if bus in get(pm_data, "open_switch_buses", Set{Int}())
+        @warn "$device at $location is AVAILABLE in its own record, but the SWITCH that connects it is OPEN. The switch decides: the parser sets the device to unavailable. PSS(R)E can count this device in the power balance of its bus."
+    else
+        @warn "$device at $location is AVAILABLE in its own record, but its bus is out of service and has no connection. The parser sets the device to unavailable."
+    end
+    return
+end
+
 function _determine_injector_status(
     sub_data::Dict{String, Any},
     pm_data::Dict{String, Any},
     gen_bus::Int,
     status_key::String,
     bus_conversion_list::String,
+    device::String,
 )
     # Special case for FACTS:  MODE = 0 -> Unavailable, MODE = 1 -> Normal mode, MODE = 2 -> Link bypassed
     if status_key == "MODE"
@@ -524,7 +549,7 @@ function _determine_injector_status(
             pm_data["bus"][gen_bus]["bus_status"] = true
             return true
         elseif !gen_bus_connected && device_status
-            @warn "Device connected to bus $(gen_bus) is marked as available, but the bus is set isolated. Setting device status to 0."
+            _warn_disconnected_injector(pm_data, gen_bus, device)
             pm_data["bus"][gen_bus]["bus_status"] = false
             return false
         else
@@ -558,6 +583,7 @@ function _psse2pm_generator!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb
                     sub_data["gen_bus"],
                     "STAT",
                     "candidate_isolated_to_pv_buses",
+                    "Generator $(_psse_id(gen_id))",
                 )
             sub_data["pg"] = pop!(gen, "PG")
             sub_data["qg"] = pop!(gen, "QG")
@@ -883,6 +909,7 @@ function _psse2pm_load!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                     sub_data["load_bus"],
                     "STATUS",
                     "candidate_isolated_to_pq_buses",
+                    "Load $(_psse_id(load_id))",
                 )
             sub_data["index"] = length(pm_data["load"]) + 1
             if import_all
@@ -890,13 +917,24 @@ function _psse2pm_load!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             end
 
             if dgenp != 0.0 || dgenq != 0.0
+                load_bus = sub_data["load_bus"]
+                dgen_status =
+                    !iszero(dgenm) &&
+                    !_is_disconnected_isolated_bus(pm_data, load_bus)
+                if !iszero(dgenm) && !dgen_status
+                    _warn_disconnected_injector(
+                        pm_data,
+                        load_bus,
+                        "Distributed generation of load $(_psse_id(load_id))",
+                    )
+                end
                 dgen_data = Dict{String, Any}(
                     # Co-located with its parent load, so it follows the load onto the
                     # node-bus the LOAD terminal selected.
                     "bus" => sub_data["load_bus"],
                     "pg" => dgenp,
                     "qg" => dgenq,
-                    "status" => Int(!iszero(dgenm)),
+                    "status" => Int(dgen_status),
                     "source_id" => [
                         "distributed_generation",
                         bus_number,
@@ -998,6 +1036,7 @@ function _psse2pm_shunt!(
                 sub_data["shunt_bus"],
                 "STATUS",
                 "candidate_isolated_to_pq_buses",
+                "Fixed shunt $(_psse_id(shunt_id))",
             )
 
             sub_data["source_id"] = ["fixed shunt", bus_number, shunt_id]
@@ -1040,6 +1079,7 @@ function _psse2pm_shunt!(
                 sub_data["shunt_bus"],
                 "STAT",
                 "candidate_isolated_to_pq_buses",
+                "Switched shunt $(_psse_id(get(sub_data, "sw_id", "1")))",
             )
             sub_data["admittance_limits"] =
                 (pop!(switched_shunt, "VSWLO"), pop!(switched_shunt, "VSWHI"))
@@ -2492,6 +2532,7 @@ function _psse2pm_facts!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
                 sub_data["bus"],
                 "MODE",
                 "candidate_isolated_to_pq_buses",
+                "FACTS device $(sub_data["name"])",
             )
 
             sub_data["voltage_setpoint"] = facts["VSET"]
@@ -2566,8 +2607,15 @@ function _build_switch_breaker_sub_data(
     sub_data["t_bus"] =
         _nb_target(nb, to_bus_number, _BRANCH_TERMINAL_TYPES, from_bus_number, ckt)
     if pm_data["has_isolated_type_buses"]
-        push!(pm_data["connected_buses"], sub_data["f_bus"])
-        push!(pm_data["connected_buses"], sub_data["t_bus"])
+        is_closed = get(dict_object, "STAT", get(dict_object, "ST", 0)) == 1
+        for bus in (sub_data["f_bus"], sub_data["t_bus"])
+            # An open switch does not connect an out-of-service bus.
+            if is_closed || pm_data["bus"][bus]["bus_type"] != PM_BUS_TYPE_ISOLATED
+                push!(pm_data["connected_buses"], bus)
+            else
+                push!(get!(() -> Set{Int}(), pm_data, "open_switch_buses"), bus)
+            end
+        end
     end
 
     sub_data["x"] = pop!(dict_object, "X")
