@@ -182,8 +182,8 @@ end
 end
 
 @testset "PSSE version detection reads REV, not the @! marker" begin
-    header_v31 = "@!IC,SBASE,REV\n0,100.0,31 / PSS(tm)E-31\nTITLE\nTITLE\n0 / END OF SYSTEM-WIDE DATA\nQ\n"
-    @test_throws DataFormatError PowerFlowFileParser._parse_pti_data(IOBuffer(header_v31))
+    header_v28 = "@!IC,SBASE,REV\n0,100.0,28 / PSS(tm)E-28\nTITLE\nTITLE\n0 / END OF SYSTEM-WIDE DATA\nQ\n"
+    @test_throws DataFormatError PowerFlowFileParser._parse_pti_data(IOBuffer(header_v28))
     @test PowerFlowFileParser._resolve_pti_version(
         ["@!IC", "0, 100.0, 34, 0, 1, 60.0"],
         2,
