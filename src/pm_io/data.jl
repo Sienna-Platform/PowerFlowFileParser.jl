@@ -1267,7 +1267,10 @@ function correct_branch_directions!(data::Dict{String, <:Any})
     modified = Set{Int}()
 
     orientations = Set()
-    for (i, branch) in data["branch"]
+    # Transformers come first, so a line turns and not the transformer beside it: a turned
+    # transformer also needs a new flow band and a mirrored impedance correction table.
+    branches = sort!(collect(data["branch"]); by = x -> !get(x[2], "transformer", false))
+    for (i, branch) in branches
         orientation = (branch["f_bus"], branch["t_bus"])
         orientation_rev = (branch["t_bus"], branch["f_bus"])
 
@@ -1317,7 +1320,8 @@ function correct_branch_directions!(data::Dict{String, <:Any})
                     )
                 end
             end
-            for (from_key, to_key) in (("pf", "pt"), ("qf", "qt"))
+            for (from_key, to_key) in (
+                ("pf", "pt"), ("qf", "qt"), ("base_voltage_from", "base_voltage_to"))
                 delete!(branch, from_key)
                 delete!(branch, to_key)
                 if haskey(branch_orginal, to_key)

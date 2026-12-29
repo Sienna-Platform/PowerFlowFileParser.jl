@@ -200,3 +200,15 @@ end
     @test strip_pair("'") == "'"
     @test strip_pair("\"mismatch'") == "\"mismatch'"
 end
+
+@testset "PSSE v34: a file without comments gives the same records" begin
+    text = read(V34_FULL_FIXTURE, String)
+    bare = replace(text, r"^@!.*\n"m => "", r"^\s*0\s*/.*$"m => "0")
+    @test !occursin("END OF", bare)
+    with_comments = PowerFlowFileParser._parse_pti_data(IOBuffer(text))
+    without_comments = PowerFlowFileParser._parse_pti_data(IOBuffer(bare))
+    @test !isempty(with_comments["IMPEDANCE CORRECTION"])
+    delete!(with_comments, "CASE IDENTIFICATION")
+    delete!(without_comments, "CASE IDENTIFICATION")
+    @test isequal(without_comments, with_comments)
+end

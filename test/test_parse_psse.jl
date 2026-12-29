@@ -361,7 +361,7 @@ end
 @testset "PSSE VSC converter loss: BLOSS is per-unitized on the DC base kV" begin
     # BLOSS is kW per DC ampere, so its LinearCurve slope is p.u. power per p.u. current:
     # BLOSS / base_kV, not BLOSS / (1000 * baseMVA), which is not even dimensionless.
-    # ALOSS/MINLOSS are plain kW and do divide by 1000 * baseMVA. Port of
+    # ALOSS is plain kW and does divide by 1000 * baseMVA. Port of
     # PowerSystems.jl 11562cc4b.
     file = joinpath(@__DIR__, "fixtures", "synthetic_v35_vsc_line.raw")
     pm_data = PowerModelsData(file).data

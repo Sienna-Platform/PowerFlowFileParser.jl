@@ -74,6 +74,42 @@ end
     )
 end
 
+@testset "Line: the line shunt conductance (PSS/E GI and GJ) reaches the line" begin
+    pm = fourteen_bus_pm_data()
+    d = only(
+        v for v in values(pm.data["branch"]) if
+        v["f_bus"] == 102 && v["t_bus"] == 104,
+    )
+    d["g_fr"], d["g_to"] = 0.01, 0.02
+    line = _component_between(PFP.build_openapi_system(pm), "Line", 102, 104)
+    g = PFP.get_value(line, :g)
+    @test (g.from, g.to) == (0.01, 0.02)
+end
+
+@testset "A line turns to agree with a parallel transformer, never the transformer" begin
+    branch(f, t, transformer) = Dict{String, Any}(
+        "index" => 0, "f_bus" => f, "t_bus" => t, "transformer" => transformer,
+        "br_r" => 0.0, "br_x" => 0.1, "g_fr" => 0.01, "g_to" => 0.04, "b_fr" => 0.02,
+        "b_to" => 0.03, "base_voltage_from" => 230.0, "base_voltage_to" => 115.0,
+        "tap" => 1.0, "shift" => transformer ? 0.5 : 0.0,
+        "angmin" => -1.0,
+        "angmax" => 1.0,
+    )
+    # The result must not depend on the order of the dictionary.
+    for (line, transformer) in (("1", "2"), ("2", "1"))
+        data = Dict{String, Any}(
+            "branch" =>
+                Dict(line => branch(1, 2, false), transformer => branch(2, 1, true)),
+        )
+        PFP.correct_branch_directions!(data)
+        t, l = data["branch"][transformer], data["branch"][line]
+        @test (t["f_bus"], t["t_bus"], t["shift"]) == (2, 1, 0.5)
+        @test (l["f_bus"], l["t_bus"], l["b_fr"], l["b_to"]) == (2, 1, 0.03, 0.02)
+        @test (l["g_fr"], l["g_to"]) == (0.04, 0.01)
+        @test (l["base_voltage_from"], l["base_voltage_to"]) == (115.0, 230.0)
+    end
+end
+
 @testset "Line: rating is per-unit-on-own-base_power under COMPONENT_BASE" begin
     # NATURAL_UNITS stores rating = d["rate_a"] * base_power (own base_power, always the
     # system base for a Line -- see `_resolve_base_power`). COMPONENT_BASE divides that back

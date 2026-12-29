@@ -32,11 +32,11 @@ function _loss_curve(proportional_term::Float64, constant_term::Float64)
     )
 end
 
-"""A linear `LossCurve` from a pm dict's `loss0`/`loss1` fields, shared by
+"""A linear `LossCurve` from a pm dict's `loss0` (system-base pu) and `loss1` fields, shared by
 `TwoTerminalLCCLine` and `TwoTerminalGenericHVDCLine`. `TwoTerminalLoss` no longer exists
 (the two per-owner loss wrappers collapsed into this one shared `LossCurve`)."""
-function _two_terminal_loss(d::Dict)
-    return _loss_curve(d["loss1"], d["loss0"])
+function _two_terminal_loss(d::Dict, sys_mbase::Float64)
+    return _loss_curve(d["loss1"], d["loss0"] * sys_mbase)
 end
 
 """
@@ -116,7 +116,7 @@ function make_lcc_line!(
     set_value!(component, :inverter_capacitor_reactance,
         d["inverter_capacitor_reactance"],
         "ohm")
-    set_value!(component, :loss, _two_terminal_loss(d))
+    set_value!(component, :loss, _two_terminal_loss(d, sys_mbase))
     set_value!(component, :base_power, sys_mbase, "MVA")
     add_component!(sys, component)
     set_component_ext!(sys, component, get(d, "ext", Dict{String, Any}()))
@@ -170,7 +170,7 @@ function make_generic_hvdc_line!(
         (min = d["qminf"] * sys_mbase, max = d["qmaxf"] * sys_mbase), "MVAr")
     set_value!(component, :reactive_power_limits_to,
         (min = d["qmint"] * sys_mbase, max = d["qmaxt"] * sys_mbase), "MVAr")
-    set_value!(component, :loss, _two_terminal_loss(d))
+    set_value!(component, :loss, _two_terminal_loss(d, sys_mbase))
     set_value!(component, :base_power, sys_mbase, "MVA")
     add_component!(sys, component)
     return
@@ -278,7 +278,7 @@ function make_vscline!(
         :converter_loss_from,
         _loss_curve(
             IS.get_proportional_term(d["converter_loss_from"]),
-            IS.get_constant_term(d["converter_loss_from"]),
+            IS.get_constant_term(d["converter_loss_from"]) * sys_mbase,
         ),
     )
     set_value!(component, :max_dc_current_from, d["max_dc_current_from"], "A")
@@ -318,7 +318,7 @@ function make_vscline!(
         :converter_loss_to,
         _loss_curve(
             IS.get_proportional_term(d["converter_loss_to"]),
-            IS.get_constant_term(d["converter_loss_to"]),
+            IS.get_constant_term(d["converter_loss_to"]) * sys_mbase,
         ),
     )
     set_value!(component, :max_dc_current_to, d["max_dc_current_to"], "A")

@@ -267,8 +267,8 @@ end
     (sys, rec) = PFP._build_power_flow_case(PFP.PowerModelsData(PV_SETPOINTS_MATPOWER))
     buses = Dict(PFP.get_value(b, :number) => b for b in PFP.get_components(sys, "ACBus"))
     @test PFP.get_value(buses[1], :voltage_setpoint) == 1.05
-    # The only generator at bus 2 is out of service, so nothing regulates the bus.
-    @test isnothing(PFP.get_value(buses[2], :voltage_setpoint))
+    # The only generator at bus 2 is out of service, so the bus takes its VM.
+    @test PFP.get_value(buses[2], :voltage_setpoint) == 0.97
     magnitudes = _by_id(_dataset(rec, "PowerFlowVoltageMagnitude", "ACBus"))
     @test magnitudes[PFP.get_value(buses[1], :id)] == 1.02
     @test magnitudes[PFP.get_value(buses[2], :id)] == 0.97

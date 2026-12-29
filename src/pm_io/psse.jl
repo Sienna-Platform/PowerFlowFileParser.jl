@@ -2347,18 +2347,27 @@ function _psse2pm_dcline!(pm_data::Dict, pti_data::Dict, import_all::Bool, nb)
             sub_data["ac_setpoint_from"] = from_bus["ACSET"]
             sub_data["ac_setpoint_to"] = to_bus["ACSET"]
 
-            # ALOSS and MINLOSS are constant losses in kW: /1000 -> MW, /baseMVA -> p.u.
+            # ALOSS is the constant loss in kW: /1000 -> MW, /baseMVA -> p.u. MINLOSS is a
+            # floor of the total loss, max(ALOSS + BLOSS * I, MINLOSS), and is not modelled.
             # BLOSS is kW per DC ampere, so its p.u. slope is per p.u. current, not per
             # p.u. power: P_loss[MW] = BLOSS * I_A / 1000 with
             # I_A = I_pu * 1000 * baseMVA / base_kV, giving P_loss[p.u.] = (BLOSS / base_kV) * I_pu.
             sub_data["converter_loss_from"] = LinearCurve(
                 from_bus["BLOSS"] / base_voltage,
-                (from_bus["ALOSS"] + from_bus["MINLOSS"]) / (1000.0 * baseMVA),
+                from_bus["ALOSS"] / (1000.0 * baseMVA),
             )
             sub_data["converter_loss_to"] = LinearCurve(
                 to_bus["BLOSS"] / base_voltage,
-                (to_bus["ALOSS"] + to_bus["MINLOSS"]) / (1000.0 * baseMVA),
+                to_bus["ALOSS"] / (1000.0 * baseMVA),
             )
+
+            if from_bus["MINLOSS"] > from_bus["ALOSS"] ||
+               to_bus["MINLOSS"] > to_bus["ALOSS"]
+                @warn "VSC line $(sub_data["name"]): the MINLOSS floor is not modelled. \
+                       From converter: MINLOSS = $(from_bus["MINLOSS"]) kW, ALOSS = \
+                       $(from_bus["ALOSS"]) kW. To converter: MINLOSS = \
+                       $(to_bus["MINLOSS"]) kW, ALOSS = $(to_bus["ALOSS"]) kW."
+            end
 
             sub_data["pf"] = 0.0
             sub_data["pt"] = 0.0
