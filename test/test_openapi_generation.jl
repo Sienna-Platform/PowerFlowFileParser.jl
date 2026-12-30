@@ -248,7 +248,7 @@ end
         variable = cost.variable_operation_cost.value
         @test variable.power_units.value == "NATURAL_UNITS"
         function_data = variable.value_curve.value.function_data.value
-        @test function_data.quadratic_term == 0.0
+        @test function_data.function_type == "LINEAR"
         @test function_data.proportional_term == 1.0
         @test function_data.constant_term == 0.0
     end
@@ -356,6 +356,39 @@ end
     @test fd.function_type == "LINEAR"
     @test fd.proportional_term == 0.0
     @test fd.constant_term == 0.0
+end
+
+@testset "a POLYNOMIAL cost is quadratic only with a nonzero quadratic coefficient" begin
+    function cost_data(coefficients)
+        d = Dict{String, Any}(
+            "model" => 2, "cost" => coefficients, "ncost" => length(coefficients),
+            "startup" => 0.0, "shutdown" => 0.0,
+        )
+        cost = PFP.make_thermal_cost("g", d, 100.0)
+        curve = cost.variable_operation_cost.value.value_curve.value
+        return curve.function_data.value, cost.fixed
+    end
+
+    # The coefficients are per-unit on the system base, highest degree first.
+    for (coefficients, proportional, fixed) in (
+        ([0.0, 1600.0, 200.0], 16.0, 200.0),  # zero quadratic
+        ([1600.0, 200.0], 16.0, 200.0),  # absent quadratic
+        ([200.0], 0.0, 200.0),  # constant only
+        (Float64[], 0.0, 0.0),
+    )
+        fd, fixed_cost = cost_data(coefficients)
+        @test fd.function_type == "LINEAR"
+        @test fd.proportional_term == proportional
+        @test fd.constant_term == 0.0
+        @test fixed_cost == fixed
+    end
+
+    fd, fixed_cost = cost_data([200.0, 1600.0, 200.0])
+    @test fd.function_type == "QUADRATIC"
+    @test fd.quadratic_term == 0.02
+    @test fd.proportional_term == 16.0
+    @test fd.constant_term == 0.0
+    @test fixed_cost == 200.0
 end
 
 @testset "a cost model above degree two throws" begin
