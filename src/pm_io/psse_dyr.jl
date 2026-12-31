@@ -530,6 +530,18 @@ function _warn_dead_bands(model::String, values::Vector{Float64}, context::Abstr
     return
 end
 
+"""
+Warn when a REEC_C battery starts at a limit of its state of charge. REEC_C then stops the
+charge or the discharge, and the schema has no field for the state of charge.
+"""
+function _warn_state_of_charge(values::Vector{Float64}, context::AbstractString)
+    initial, highest, lowest = (_dyr_param(values, i, context) for i in 48:50)
+    if !(lowest < initial < highest)
+        @warn "$context: the battery starts at a limit of its state of charge. The schema has no field for it, so the document does not stop the charge or the discharge."
+    end
+    return
+end
+
 # Union of the field names that the table gives to each (class, type).
 function _dyr_block_fields()
     fields = Dict{Tuple{String, String}, Set{String}}()
@@ -544,6 +556,9 @@ function _dyr_block_fields()
     return fields
 end
 
+# Records whose outer controls are the ones of REEC_D.
+const DYR_REEC_D_RECORDS = ("REECDU1", "REECC1")
+
 # Blocks of a model. The plant control of REEC_D has the same fields as the one of REEC_B, but
 # the types of its outer controls are other ones.
 function _dyr_blocks(
@@ -552,7 +567,7 @@ function _dyr_blocks(
     bus_data::Dict{Tuple{String, String}, Vector{Float64}},
 )
     blocks = DYR_MODEL_TABLE[model].blocks
-    if model == "REPCA1" && haskey(bus_data, ("REECDU1", id))
+    if model == "REPCA1" && any(m -> haskey(bus_data, (m, id)), DYR_REEC_D_RECORDS)
         return [
             DyrBlock(b.class, replace(b.type, r"AB$" => "AD"), b.fields) for b in blocks
         ]
@@ -675,6 +690,9 @@ function _dyr_assemble_bus(bus::Int, bus_data::Dict{Tuple{String, String}, Vecto
         if model == "IEEEG1"
             _warn_second_unit(bus_data[(model, id)], context)
         end
+        if model == "REECC1"
+            _warn_state_of_charge(bus_data[(model, id)], context)
+        end
         _warn_dead_bands(model, bus_data[(model, id)], context)
         entry = DYR_MODEL_TABLE[model]
         if get!(kinds, id, entry.kind) != entry.kind
@@ -703,9 +721,9 @@ Group the models of each (bus, id) into a [`DyrRecord`](@ref). The input comes f
 
 A model that is not in the mapping table gives a warning and is skipped. A (bus, id) with
 missing companion models gives an error: a generator needs a machine and a shaft model, an
-inverter needs REECB1, REECDU1 or REGFMB1U. Without REPCA1, `Plant_Flag` is false. A missing
-exciter, governor or stabilizer, converter, filter, DC source or frequency estimator takes
-the default of [`dyr_defaults`](@ref).
+inverter needs REECB1, REECC1, REECDU1, REGFMA1 or REGFMB1U. Without REPCA1, `Plant_Flag`
+is false. A missing exciter, governor or stabilizer, converter, filter, DC source or
+frequency estimator takes the default of [`dyr_defaults`](@ref).
 """
 function assemble_dyr(data::DyrParameters)
     assembled = Dict{Int, Dict{String, DyrRecord}}()

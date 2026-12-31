@@ -179,6 +179,40 @@ end
     end
 end
 
+@testset "dynamics: REGFM_A1 and a battery with REEC_C" begin
+    text = """
+    101 'GENCLS' 1 3.1 2.0 /
+    102 'REGCA1' 1 0 0.02 10.0 0.9 0.4 1.22 1.2 0.8 0.4 -1.3 0.02 0.7 99.0 -99.0 1.0 /
+    102 'REECC1' 1 0 0 0 1 0 -99 99 0.02 -0.05 0.05 0 1 -1 0 0.02 1 -1 1.1 0.9 0 0 1 1 0.02
+        99 -99 1 -1 1.2 0.02 0.5 0.4 1.0 1.2 0 0 0 0 0 0 0 0 0 0 0 0 9999 0.5 0.8 0.2 /
+    103 'REGFMA1' 1 1 1 0.01 0.01 0.01 2.0 1.15 0.0 0.9 0.0 0.44 -0.44 0.01 0.05 0.01 0.1
+        3.0 20.0 0.0 5.86 /
+    """
+    pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "ThreeBusNetwork.raw"))
+    unit = only(g for g in values(pm.data["gen"]) if g["gen_bus"] == 103)
+    unit["r_source"], unit["x_source"] = 0.0, 0.15
+    sys = PFP.build_openapi_system(pm, PFP.assemble_dyr(PFP.parse_dyr_text(text)))
+    @test isempty(dynamic_link_problems(sys))
+    block(type_name) = only(PFP.get_components(sys, type_name))
+    @test PFP.get_value(block("RECurrentControlD"), :ke) == 1.0
+    @test !PFP.get_value(block("ActiveRenewableControllerAD"), :plant_flag)
+    inverter = named(sys, "DynamicInverter", "generator-103-1")
+    for (class, type_name) in (
+        :converter => "GridFormingConverter",
+        :active_power_control => "ActiveGridFormingControllerA",
+        :reactive_power_control => "ReactiveGridFormingControllerA",
+        :inner_control => "GridFormingVoltageControllerA",
+    )
+        @test PFP.get_value(inverter, class) == PFP.get_value(block(type_name), :id)
+    end
+    filter_id = PFP.get_value(inverter, :filter)
+    unit_filter = only(
+        f for
+        f in PFP.get_components(sys, "RLFilter") if PFP.get_value(f, :id) == filter_id
+    )
+    @test PFP.get_value(unit_filter, :lf) == 0.15
+end
+
 @testset "dynamics: new machine, exciter and governor models of a dyr file" begin
     text = """
     101 'GENTPJ1' 1 6.7 0.04 0.0 0.08 3.0 0.0 2.1 2.0 0.26 2.0 0.2 0.2 0.15 0.05 0.4 0.1 /

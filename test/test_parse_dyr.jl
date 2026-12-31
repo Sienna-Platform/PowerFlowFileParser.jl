@@ -569,6 +569,104 @@ reecd_record(flags; plant = "") = PFP.assemble_dyr(
     @test dyr_fields(rec, "active_power_control")["T_pord"] == 29.5
 end
 
+# The order of the values follows the script of PNNL for its public REGFM_A1 cases.
+@testset "dyr: grid-forming inverter REGFM_A1" begin
+    record(flags, numbers) = PFP.assemble_dyr(
+        PFP.parse_dyr_text("401 'REGFMA1' 1 $(join([flags; numbers], " ")) /"),
+    )[401]["1"]
+    rec = record([1, 0], dyr_numbers(18))
+    @test rec.kind == :inverter
+    for (class, type, fields) in (
+        (
+            "active_power_control",
+            "ActiveGridFormingControllerA",
+            Dict{String, Any}(
+                "TPf" => 1.5, "P_lim" => (min = 8.5, max = 7.5), "mp" => 11.5,
+                "kppmax" => 13.5, "kipmax" => 14.5,
+            ),
+        ),
+        (
+            "reactive_power_control",
+            "ReactiveGridFormingControllerA",
+            Dict{String, Any}(
+                "QVFlag" => false, "TQf" => 2.5, "Q_lim" => (min = 10.5, max = 9.5),
+                "mq" => 12.5, "kpqmax" => 15.5, "kiqmax" => 16.5,
+            ),
+        ),
+        (
+            "inner_control",
+            "GridFormingVoltageControllerA",
+            Dict{String, Any}(
+                "VFlag" => true, "TVf" => 3.5, "E_lim" => (min = 6.5, max = 5.5),
+                "kpv" => 17.5, "kiv" => 18.5,
+            ),
+        ),
+        ("converter", "GridFormingConverter", Dict{String, Any}("ImaxF" => 4.5)),
+        # The impedance of the unit is in the RAW file.
+        ("filter", "RLFilter", Dict{String, Any}()),
+    )
+        @test dyr_type(rec, class) == type
+        @test dyr_fields(rec, class) == fields
+    end
+    @test dyr_type(rec, "reference_frame_rotation") == "FixedFrequency"
+    # A record with only one flag has all its values one place before.
+    @test_throws DataFormatError record(
+        [0],
+        [0.02, 0.02, 0.02, 2.0, 1.2, 0, 1, 0, 1, -1,
+            0.01, 0.05, 0.01, 0.1, 3, 20, 0, 6],
+    )
+end
+
+# Bus, PFFLAG, VFLAG, QFLAG and PQFLAG, then 45 values. Each table has two points.
+function reecc_record(flags; soc = [0.5, 0.8, 0.2], plant = "")
+    values = dyr_numbers(45)
+    values[30:33] .= 0.0
+    values[38:41] .= 0.0
+    values[43:45] = soc
+    text = "$(plant)101 'REECC1' 1 0 $(join([flags; values], " ")) /"
+    return PFP.assemble_dyr(PFP.parse_dyr_text(text))[101]["1"]
+end
+
+@testset "dyr: electrical control of a battery REEC_C" begin
+    rec = @test_logs reecc_record([0, 1, 1, 0])
+    @test dyr_type(rec, "active_power_control") == "ActiveRenewableControllerAD"
+    @test dyr_fields(rec, "active_power_control") == Dict{String, Any}(
+        "Plant_Flag" => false, "P_Flag" => false, "dP_lim" => (min = 21.5, max = 20.5),
+        "P_lim_inner" => (min = 23.5, max = 22.5), "T_pord" => 25.5,
+    )
+    @test dyr_type(rec, "reactive_power_control") == "ReactiveRenewableControllerAD"
+    @test dyr_fields(rec, "reactive_power_control") == Dict{String, Any}(
+        "Plant_Flag" => false, "PF_Flag" => false, "V_Flag" => true, "T_p" => 10.5,
+        "Q_lim_inner" => (min = 12.5, max = 11.5), "V_lim" => (min = 14.5, max = 13.5),
+        "K_qp" => 15.5, "K_qi" => 16.5, "V_ref1" => 0.0,
+    )
+    @test dyr_type(rec, "inner_control") == "RECurrentControlD"
+    @test dyr_fields(rec, "inner_control") == Dict{String, Any}(
+        "Q_Flag" => true, "PQ_Flag" => false, "VC_Flag" => false,
+        "Vdip_lim" => (min = 1.5, max = 2.5), "T_rv" => 3.5,
+        "dbd_pnts" => (dbd1 = 4.5, dbd2 = 5.5), "K_qv" => 6.5,
+        "Iqinj_lim" => (min = 8.5, max = 7.5), "V_ref0" => 9.5,
+        "K_vp" => 17.5, "K_vi" => 18.5, "T_iq" => 19.5, "I_max" => 24.5,
+        "VDL_q" => [(x = 26.5, y = 27.5), (x = 28.5, y = 29.5)],
+        "VDL_p" => [(x = 34.5, y = 35.5), (x = 36.5, y = 37.5)],
+        # The battery charges with the same limit, and has no compensation, hold or block.
+        "Ke" => 1.0, "T_r1" => 3.5, "R_c" => 0.0, "X_c" => 0.0, "K_c" => 0.0,
+        "Iq_frz" => 0.0, "T_hld" => 0.0, "T_hld2" => 0.0,
+        "V_blk_lim" => (min = -1.0, max = 2.0), "T_blk" => 0.0,
+    )
+    # The control of the reactive power has no effect without the voltage control after it.
+    @test !dyr_fields(reecc_record([0, 1, 0, 0]), "reactive_power_control")["V_Flag"]
+
+    rec = reecc_record([0, 1, 1, 0]; plant = REPCA)
+    for class in OUTER_CONTROLS
+        @test endswith(dyr_type(rec, class), "AD")
+        @test dyr_fields(rec, class)["Plant_Flag"]
+    end
+    for soc in ([0.8, 0.8, 0.2], [0.1, 0.8, 0.2])
+        @test_logs (:warn, r"bus 101.*state of charge") reecc_record([0, 1, 1, 0]; soc)
+    end
+end
+
 @testset "dyr: electrical control REEC_B without a plant control" begin
     reecb = "101 'REECB1' 1 0 0 0 0 1 $(join(6:30, " ")) /\n"
     record(text) = PFP.assemble_dyr(PFP.parse_dyr_text(text))[101]["1"]

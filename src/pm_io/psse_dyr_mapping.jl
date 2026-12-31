@@ -1517,6 +1517,70 @@ const DYR_MODEL_TABLE = Dict{String, DyrModel}(
             ),
         ],
     ),
+    # REEC_C, the control of a battery, is REEC_D with `Ke` = 1 and without the compensation,
+    # the holds and the block. The state of charge (47 to 50) has no field.
+    "REECC1" => DyrModel(
+        :inverter,
+        DyrBlock[
+            DyrBlock(
+                "active_power_control",
+                "ActiveRenewableControllerAD",
+                Pair{String, DyrSource}[
+                    "P_Flag" => DyrConst(false),
+                    "dP_lim" => DyrMinMax(26, 25),
+                    "P_lim_inner" => DyrMinMax(28, 27),
+                    "T_pord" => DyrReal(30),
+                ],
+            ),
+            DyrBlock(
+                "reactive_power_control",
+                "ReactiveRenewableControllerAD",
+                Pair{String, DyrSource}[
+                    "PF_Flag" => DyrBool(2),
+                    # The reactive power control acts only with the voltage control after it.
+                    "V_Flag" => DyrBoth(3, 4),
+                    "T_p" => DyrReal(15),
+                    "Q_lim_inner" => DyrMinMax(17, 16),
+                    "V_lim" => DyrMinMax(19, 18),
+                    "V_ref1" => DyrConst(0.0),
+                    "K_qp" => DyrReal(20),
+                    "K_qi" => DyrReal(21),
+                ],
+            ),
+            DyrBlock(
+                "inner_control",
+                "RECurrentControlD",
+                Pair{String, DyrSource}[
+                    "Q_Flag" => DyrBool(4),
+                    "PQ_Flag" => DyrBool(5),
+                    "VC_Flag" => DyrConst(false),
+                    "Vdip_lim" => DyrMinMax(6, 7),
+                    "T_rv" => DyrReal(8),
+                    "dbd_pnts" => DyrDbd(9, 10),
+                    "K_qv" => DyrReal(11),
+                    "Iqinj_lim" => DyrMinMax(13, 12),
+                    "V_ref0" => DyrReal(14),
+                    "Iq_frz" => DyrConst(0.0),
+                    "T_hld" => DyrConst(0.0),
+                    "T_hld2" => DyrConst(0.0),
+                    "K_vp" => DyrReal(22),
+                    "K_vi" => DyrReal(23),
+                    "T_iq" => DyrReal(24),
+                    "I_max" => DyrReal(29),
+                    "VDL_q" => DyrTable(31:38),
+                    "VDL_p" => DyrTable(39:46),
+                    "R_c" => DyrConst(0.0),
+                    "X_c" => DyrConst(0.0),
+                    # Both voltage controls take the same measured voltage.
+                    "T_r1" => DyrReal(8),
+                    "K_c" => DyrConst(0.0),
+                    "Ke" => DyrConst(1.0),
+                    "V_blk_lim" => DyrConst((min = -1.0, max = 2.0)),
+                    "T_blk" => DyrConst(0.0),
+                ],
+            ),
+        ],
+    ),
     "REPCA1" => DyrModel(
         :inverter,
         DyrBlock[
@@ -1609,6 +1673,54 @@ const DYR_MODEL_TABLE = Dict{String, DyrModel}(
                 "Iq_lim" => DyrMinMax(47, 46),
             ],
         ),
+        ],
+    ),
+    "REGFMA1" => DyrModel(
+        :inverter,
+        DyrBlock[
+            DyrBlock(
+                "active_power_control",
+                "ActiveGridFormingControllerA",
+                Pair{String, DyrSource}[
+                    "TPf" => DyrReal(3),
+                    "P_lim" => DyrMinMax(10, 9),
+                    "mp" => DyrReal(13),
+                    "kppmax" => DyrReal(15),
+                    "kipmax" => DyrReal(16),
+                ],
+            ),
+            DyrBlock(
+                "reactive_power_control",
+                "ReactiveGridFormingControllerA",
+                Pair{String, DyrSource}[
+                    "QVFlag" => DyrBool(2),
+                    "TQf" => DyrReal(4),
+                    "Q_lim" => DyrMinMax(12, 11),
+                    "mq" => DyrReal(14),
+                    "kpqmax" => DyrReal(17),
+                    "kiqmax" => DyrReal(18),
+                ],
+            ),
+            DyrBlock(
+                "inner_control",
+                "GridFormingVoltageControllerA",
+                Pair{String, DyrSource}[
+                    "VFlag" => DyrBool(1),
+                    "TVf" => DyrReal(5),
+                    "E_lim" => DyrMinMax(8, 7),
+                    "kpv" => DyrReal(19),
+                    "kiv" => DyrReal(20),
+                ],
+            ),
+            DyrBlock(
+                "converter",
+                "GridFormingConverter",
+                Pair{String, DyrSource}[
+                    "ImaxF" => DyrReal(6),
+                ],
+            ),
+            # The RAW file has its impedance.
+            DyrBlock("filter", "RLFilter", Pair{String, DyrSource}[]),
         ],
     ),
     "REGFMB1U" => DyrModel(
