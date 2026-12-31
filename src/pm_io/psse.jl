@@ -3028,6 +3028,9 @@ function _pti_to_powermodels!(
         _checked_base_mva(pop!(pti_data["CASE IDENTIFICATION"][1], "SBASE"))
     pm_data["base_frequency"] = pop!(pti_data["CASE IDENTIFICATION"][1], "BASFRQ")
     pm_data["name"] = pop!(pti_data["CASE IDENTIFICATION"][1], "NAME")
+    if haskey(pti_data, "SYSTEM-WIDE DATA")
+        pm_data["solver_settings"] = only(pop!(pti_data, "SYSTEM-WIDE DATA"))
+    end
 
     if import_all
         _import_remaining_keys!(pm_data, pti_data["CASE IDENTIFICATION"][1])

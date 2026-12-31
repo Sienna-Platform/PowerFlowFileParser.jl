@@ -1,6 +1,7 @@
 include("pm_io/matpower.jl")
 include("pm_io/common.jl")
 include("pm_io/pti.jl")
+include("pm_io/solver_settings.jl")
 include("pm_io/psse.jl")
 include("pm_io/node_breaker.jl")
 include("pm_io/data.jl")

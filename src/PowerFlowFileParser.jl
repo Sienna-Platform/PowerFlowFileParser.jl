@@ -14,6 +14,8 @@ export OpenAPISystem
 export to_json
 export build_openapi_system
 export write_power_flow_case
+export has_solver_settings
+export write_solver_settings
 
 #################################################################################
 # Imports

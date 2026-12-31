@@ -83,8 +83,8 @@ Polynomial cost from MATPOWER's coefficients, highest degree first (cost model `
 
 `_make_per_unit!` multiplied the degree-`i` coefficient by `sys_mbase^i`; dividing it back
 gives \\\$/h against MW.
-Only linear and quadratic polynomials are supported; anything higher throws, matching
-PSCB.
+Return linear function data if the quadratic coefficient is zero or absent.
+If not, return quadratic function data. A degree above two throws.
 """
 function _polynomial_cost(gen_name::AbstractString, cost_component::Vector{Float64},
     sys_mbase::Float64)
@@ -102,6 +102,13 @@ function _polynomial_cost(gen_name::AbstractString, cost_component::Vector{Float
     end
     quadratic_term, proportional_term, constant_term =
         (get(coeffs, deg, 0.0) for deg in quadratic_degrees)
+    if iszero(quadratic_term)
+        return IC.LinearFunctionData(;
+            function_type = "LINEAR",
+            proportional_term = proportional_term,
+            constant_term = constant_term,
+        )
+    end
     return IC.QuadraticFunctionData(;
         function_type = "QUADRATIC",
         quadratic_term = quadratic_term,
