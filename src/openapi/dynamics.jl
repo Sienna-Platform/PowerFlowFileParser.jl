@@ -129,8 +129,21 @@ function _override_machine!(
     return
 end
 
-function _with_source_impedance(
+# An inverter without a frequency estimator has the frequency of the case, in Hz.
+_set_case_frequency!(::Val, ::Dict{String, Any}, ::Float64) = nothing
+
+function _set_case_frequency!(
+    ::Val{:FixedFrequency},
+    fields::Dict{String, Any},
+    frequency::Float64,
+)
+    fields["frequency"] = frequency
+    return
+end
+
+function _with_case_values(
     record::DyrRecord,
+    frequency::Float64,
     r::Float64,
     x::Float64,
     name::AbstractString,
@@ -138,7 +151,9 @@ function _with_source_impedance(
     components = Pair{String, DyrComponent}[]
     for (class, component) in record.components
         fields = copy(component.fields)
-        _override_machine!(Val(Symbol(component.type)), fields, r, x, name)
+        type = Val(Symbol(component.type))
+        _override_machine!(type, fields, r, x, name)
+        _set_case_frequency!(type, fields, frequency)
         push!(components, class => DyrComponent(component.type, fields))
     end
     return components
@@ -245,7 +260,7 @@ function make_dynamic_injection!(
     x::Float64,
 )
     reg = get_registry(sys)
-    components = _with_source_impedance(record, r, x, name)
+    components = _with_case_values(record, frequency, r, x, name)
     blocks = _dyr_blocks_of_injection(components)
     ids = Dict{String, Int}(class => next_id!(reg) for (class, _) in blocks)
     for (class, component) in blocks

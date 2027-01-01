@@ -484,10 +484,8 @@ const DYR_INVERTER_DEFAULTS = Dict{String, DyrComponent}(
         Dict{String, Any}("rated_voltage" => 750.0, "rated_current" => 2.75),
     ),
     "filter" => DyrComponent("RLFilter", Dict{String, Any}("rf" => 0.0, "lf" => 0.0)),
-    "reference_frame_rotation" => DyrComponent(
-        "FixedFrequency",
-        Dict{String, Any}("frequency" => 1.0),
-    ),
+    # Its frequency is the one of the case, which is in the RAW file.
+    "reference_frame_rotation" => DyrComponent("FixedFrequency", Dict{String, Any}()),
     "dc_source" => DyrComponent("FixedDCSource", Dict{String, Any}("voltage" => 750.0)),
 )
 

@@ -111,7 +111,7 @@ end
     @test PFP.get_value(inverter, :current_limitation) === nothing
     @test PFP.get_value(inverter, :frequency_ref) == 60.0
     plls = PFP.get_components(sys, "FixedFrequency")
-    @test only(plls).frequency == 1.0
+    @test PFP.get_value(only(plls), :frequency) == 60.0
     for type_name in ("ActiveRenewableControllerAB", "ReactiveRenewableControllerAB")
         control = only(PFP.get_components(sys, type_name))
         @test PFP.get_value(control, :branch_id_control) == "0"
@@ -326,6 +326,13 @@ end
     sys = PFP.build_openapi_system(pm, dyr)
     @test PFP.PC.get_frequency(PFP.get_document(sys)) == 50.0
     @test all(PFP.get_value(i, :frequency_ref) == 50.0 for i in dynamic_injections(sys))
+
+    pm = PFP.PowerModelsData(joinpath(PSSE_RAW_DIR, "Benchmark_4ger_33_2015_RENA.RAW"))
+    pm.data["base_frequency"] = 50.0
+    dyr = PFP.parse_dyr(joinpath(DYNAMICS_DYR_DIR, "Benchmark_4ger_33_2015_RENA.dyr"))
+    estimator =
+        only(PFP.get_components(PFP.build_openapi_system(pm, dyr), "FixedFrequency"))
+    @test PFP.get_value(estimator, :frequency) == 50.0
 
     sys = dynamics_system("240_bus_new_2.raw", "240_bus_remap2_dera2.dyr")
     @test !isempty(PFP.get_components(sys, "AggregateDistributedGenerationA"))

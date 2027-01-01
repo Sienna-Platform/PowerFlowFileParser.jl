@@ -96,7 +96,8 @@ end
             @test dyr_type(rec, "dc_source") == "FixedDCSource"
             @test dyr_fields(rec, "dc_source")["voltage"] == 750.0
             @test dyr_type(rec, "filter") == "RLFilter"
-            @test dyr_fields(rec, "reference_frame_rotation")["frequency"] == 1.0
+            # The frequency of the case is in the RAW file.
+            @test isempty(dyr_fields(rec, "reference_frame_rotation"))
             apc = dyr_fields(rec, "active_power_control")
             @test typeof(apc["Freq_Flag"]) == Bool
             @test typeof(apc["bus_control"]) == Int
